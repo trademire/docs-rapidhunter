@@ -1,0 +1,96 @@
+// *****************************************************************************
+// Spot Ötesi — ham kontrat çağrısı: tahmin-piyasası bahsi
+// *****************************************************************************
+// contractCallRaw aracılığıyla bir tahmin-piyasası kontratına bahis koyar (ham
+// adres + ham imza + konumsal argümanlar). İdempotentlik, durum kontrolünün
+// okuyabileceği bir METRİKTEN gelir: sonuç-payı token bakiyesi. Yalnızca 1 YES
+// payından az tutarken bahse gireriz; bahis dolup paylar geldiğinde kontrol
+// false olur ve olay biçimli çağrı durur.
+//
+// Yönetişim-oyu örneğinden AYRI, kendi içinde bütün bir örnek.
+// docs/200-beyond-spot/060-contract-calls.md ile eşleniktir. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "poly": {
+        "default": true,
+        "include": ["polygon"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainContractCall": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "poly": {
+      "addresses": { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": {
+        "usdc":     { "assetId": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", "label": "USDC",      "atAddresses": ["main"] },
+        "yesShare": { "assetId": "0xYES0000000000000000000000000000000000AA", "label": "YES shares", "atAddresses": ["main"] }
+      },
+      // Durum kontrolünün okuyabilmesi için sonuç-payı bakiyesini izle.
+      "holdings": {
+        "main": { "yesShare": { "target": { "amountStrategy": "fixedQuantity", "amountValue": 0 }, "tolerance": 0 } }
+      }
+    }
+  },
+
+  "metricsSimple": { "chainHoldings": { "amountHuman": true } },   // kapsam = holding
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsChain": {
+    "placeBet": {
+      "verb":            "contractCallRaw",
+      "route":           { "vault": "poly" },
+      "fromAddress":     "main",
+      "contractAddress": "0xPRED0000000000000000000000000000000000AA",
+      "methodSignature": "buy(uint256,uint8,uint256)",   // marketId, sonuç, miktar
+      "args":            [ 73, 1, 100000000 ],            // piyasa #73, sonuç YES, 100 USDC (6 ondalık)
+      "msgValue":        0
+    }
+  },
+
+  // Holding kapsamı (main, yesShare)'i tarar ve "default" adlı durumda başlar
+  // (stateBegin bloğu yok): yalnızca < 1 pay tutarken bahse gir.
+  "states": {
+    "default": {
+      "check":     "chainHoldings.amountHuman < 1",
+      "onTrue":    "placeBet",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.02, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

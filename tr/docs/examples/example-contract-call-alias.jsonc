@@ -1,0 +1,112 @@
+// *****************************************************************************
+// Spot Ötesi — alias kontrat çağrısı (hedef biçimli, idempotent)
+// *****************************************************************************
+// Zincir üstü bir "harcama limitini" 1000'e eşit tutar; metricsContract
+// (aksiyonun liveMetric'i) aracılığıyla OKUYARAK ve kayıtlı, hedef biçimli bir
+// contractCall aracılığıyla YAZARAK. Aksiyon yalnızca canlı değer hedeften
+// saptığında yazar, dolayısıyla durum kontrolü yalnızca bir metrik geçididir (burada: ucuz gas).
+//
+// docs/200-beyond-spot/060-contract-calls.md ile eşleniktir. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainContractCall": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": { "eth": { "assetId": "native", "label": "Ether" } },
+      "contracts": {
+        "vaultLimits": {
+          "address": "0x1111111111111111111111111111111111111111",
+          "label":   "On-chain spending limit",
+          // Bir metot imzasıyla okunur ya da çağrılır; parametre adları adlandırılmış argümanları sıraya koyar
+          "methods": {
+            "getSpendingLimit": { "signature": "getSpendingLimit(address owner)", "outputs": ["uint256 amount"] },
+            "setSpendingLimit": { "signature": "setSpendingLimit(uint256 newLimit)" }
+          }
+        }
+      }
+    }
+  },
+
+  // Mevcut zincir üstü değeri oku; contractCall'un liveMetric'i olarak kullanılır.
+  "metricsContract": {
+    "currentSpendingLimit": {
+      "route":       { "vault": "eth" },
+      "contract":    "vaultLimits",
+      "method":      "getSpendingLimit",
+      "outputField": "amount",          // metodun outputs'unda adlandırılmış
+      "args":        { "owner": "main" }  // "main" alias'ının arkasındaki adres
+    }
+  },
+
+  "metricsSimple": { "gasPrice": { "current": true } },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsChain": {
+    "ensureSpendingLimit": {
+      "verb":         "contractCall",
+      "route":        { "vault": "eth" },
+      "fromAddress":  "main",
+      "contract":     "vaultLimits",
+      "method":       "setSpendingLimit",
+      "target":       1000,                     // canlı okumanın kendi biriminde
+      "tolerance":    10,
+      "liveMetric":   "currentSpendingLimit",   // yukarıdaki metricsContract okuması
+      "amountArg":    "newLimit",               // imzada adlandırılmış parametre
+      "stepStrategy": "setTarget",
+      "args":         {}
+    }
+  },
+
+  // address kapsamı "default" adlı durumda başlar (stateBegin bloğu yok).
+  "states": {
+    "default": {
+      "check":     "gasPrice.current <= 40",   // metrik geçidi; contractCall kendi liveMetric/target'ına göre kendini kapılar
+      "onTrue":    "ensureSpendingLimit",        // actionsChain girdisi, adıyla
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.02, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

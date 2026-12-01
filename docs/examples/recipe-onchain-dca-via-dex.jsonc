@@ -1,0 +1,100 @@
+// *****************************************************************************
+// Recipe: On-Chain DCA via DEX
+// *****************************************************************************
+// Dollar-cost-averages into ETH by swapping 100 USDC -> ETH on a Uniswap V3
+// pool. The hourly rate limit sets the cadence; a METRIC gas check skips the
+// buy when gas is expensive. swapImmediate is event-shaped, so the rate limit +
+// gas check are what make it a periodic DCA rather than a flood.
+// Companion to docs/200-beyond-spot/090-recipes/040-onchain-dca-via-dex.md.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainDexSwap": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": {
+        "eth":  { "assetId": "native",                                     "label": "Ether" },
+        "usdc": { "assetId": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "label": "USDC", "atAddresses": ["main"] }
+      }
+    }
+  },
+
+  "dexState": {
+    "eth": {
+      "pools": {
+        "uniUsdcEth": { "poolAddress": "0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8", "label": "uniV3 USDC/ETH 0.05%", "protocol": "uniswap-v3", "tokenA": "usdc", "tokenB": "eth" }
+      }
+    }
+  },
+
+  "metricsSimple": { "gasPrice": { "current": true } },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsDex": {
+    "dcaBuyEth": {
+      "verb":              "swapImmediate",
+      "route":             { "vault": "eth" },
+      "fromAddress":       "main",
+      "dexIdentifier":     "uniswap-v3",
+      "fromTokenContract": "usdc",
+      "toTokenContract":   "eth",
+      "amountStrategy":    "fixedQuantity",
+      "amountValue":       100,
+      "slippageBps":       50,
+      "deadlineSecs":      120
+    }
+  },
+
+  // pool scope enters at the state named "default" (no stateBegin block).
+  "states": {
+    "default": {
+      "check":     "gasPrice.current <= 35",   // metric gate; the hourly rate limit sets the cadence
+      "onTrue":    "dcaBuyEth",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  // hour: 1  ->  at most one DCA buy per hour (the strictest limit wins)
+  "rateLimitations": { "sec": "+", "min": "+", "hour": 1, "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

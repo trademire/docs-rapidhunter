@@ -1,0 +1,159 @@
+// *****************************************************************************
+// Recipe: Risk-Managed Grid
+// *****************************************************************************
+// 4-order buy grid on tagged 'core' assets with custom limit that retreats
+// as positions age, plus error-handling circuit breakers.
+// Companion to docs/015-recipes/040-risk-managed-grid.md.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": false,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  "fixed": {
+   
+    "enabled": true,
+    "duplex": false,
+    "assetsSpecific": ["BTC", "ETH", "BNB"],
+    "tags": {
+      "core": ["BTC", "ETH", "BNB"]
+    }
+  },
+
+  "budget": {
+    "portfolio": "100%",
+    "dust": 1,
+    "default": { "compete": 0, "max": 0, "tolerance": 0, "keep": 0 },
+    "byTags": {
+      "core": { "compete": 100, "max": 100, "tolerance": 0, "keep": 0 }
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true
+    },
+    "tradesSideCurrent": {
+      "last_durationHours": true
+    },
+    "balance": {
+      "avgBuyPrice": true
+    }
+  },
+
+  "metricsConstant": {
+    "stopBuyLossPct": 20      // Stop buying an asset that is down more than this, in percent
+  },
+
+  "metricsFunctional": {
+    "openGainPct": "100.0 * (marketSummary.bestBid / balance.avgBuyPrice) - 100.0"
+  },
+
+  "limitsSimple": {
+    "outerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 6, "side": "buy" }
+  },
+
+  "limitsCustom": {
+    "ageDefendedInner": {
+      "baseMetric":       "tradesSideCurrent.last_durationHours",
+      "baseValues":       [   0,   1,  12,  48, 168 ],
+      "priceMetric":      "marketSummary.bestBid",
+      "percentageOffsets":[   0, 0.5,   1,   2,   5 ],
+      "side": "buy"
+    }
+  },
+
+  "ordersLimitCustom": {
+    "buyGrid": {
+      "mode":   "hard",
+      "counts": 4,
+      "side":   "buy",
+      "budget": "100%",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": {
+        "gaps": [ 0.5, 1.0, 2.0, 4.0 ],
+        "unit": "%"
+      },
+      "budgetDistribution": {
+        "enabled":   true,
+        "normalize": true,
+        "vals":      [ 1, 1, 2, 4 ],
+        "unit":      "%"
+      }
+    }
+  },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "ordersSideCurrent": { "cancel_all": true },
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsCompetition": {
+    "grid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["ageDefendedInner"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": ["ageDefendedInner"],
+      "orderStepPercentage": 0.2,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["buyGrid"]
+    }
+  },
+
+  "states": {
+    "guardLoss": {            // An asset down more than stopBuyLossPct gets no more buys; it is kept until it recovers
+      "check":     "openGainPct <= 0.0 - stopBuyLossPct",
+      "onTrue":    "ordersSideCurrent.cancel_all",
+      "onFalse":   "ready",
+      "onUnknown": "ready"
+    },
+    "ready": {
+      "check":     "marketSummary.bestBid > 0",
+      "onTrue":    "grid",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "guardLoss",
+  "stateBeginSell": "ready",
+
+  "rateLimitations": {
+    "sec":  0.1,
+    "min":  6,
+    "hour": "+",
+    "day":  "+"
+  },
+
+  "errorHandling": {
+    "enabled": true,
+    "roundPauseThreshold": "20%",
+    "specific": {
+      "maintenance": {
+        "enabled": true,
+        "assets":  "all",
+        "endpointOnly": true,
+        "catches": ["maintenance", "unavailable"],
+        "skipAndScheduleSecs": 300
+      }
+    },
+    "always": {
+      "enabled": true,
+      "assets":  "all",
+      "endpointOnly": true,
+      "skipAndScheduleSecs": 60
+    }
+  },
+
+  "console": {
+   
+    "level": "competing"
+  }
+
+}

@@ -1,0 +1,159 @@
+// *****************************************************************************
+// Tarif: Risk Yönetimli Grid
+// *****************************************************************************
+// Etiketli 'core' varlıklarda 4 emirli alım grid'i; pozisyonlar yaşlandıkça
+// geri çekilen özel limit ve hata yönetimi devre kesicileri.
+// docs/015-recipes/040-risk-managed-grid.md ile eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": false,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  "fixed": {
+   
+    "enabled": true,
+    "duplex": false,
+    "assetsSpecific": ["BTC", "ETH", "BNB"],
+    "tags": {
+      "core": ["BTC", "ETH", "BNB"]
+    }
+  },
+
+  "budget": {
+    "portfolio": "100%",
+    "dust": 1,
+    "default": { "compete": 0, "max": 0, "tolerance": 0, "keep": 0 },
+    "byTags": {
+      "core": { "compete": 100, "max": 100, "tolerance": 0, "keep": 0 }
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true
+    },
+    "tradesSideCurrent": {
+      "last_durationHours": true
+    },
+    "balance": {
+      "avgBuyPrice": true
+    }
+  },
+
+  "metricsConstant": {
+    "stopBuyLossPct": 20      // Bundan fazla düşen bir varlığı almayı bırak, yüzde olarak
+  },
+
+  "metricsFunctional": {
+    "openGainPct": "100.0 * (marketSummary.bestBid / balance.avgBuyPrice) - 100.0"
+  },
+
+  "limitsSimple": {
+    "outerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 6, "side": "buy" }
+  },
+
+  "limitsCustom": {
+    "ageDefendedInner": {
+      "baseMetric":       "tradesSideCurrent.last_durationHours",
+      "baseValues":       [   0,   1,  12,  48, 168 ],
+      "priceMetric":      "marketSummary.bestBid",
+      "percentageOffsets":[   0, 0.5,   1,   2,   5 ],
+      "side": "buy"
+    }
+  },
+
+  "ordersLimitCustom": {
+    "buyGrid": {
+      "mode":   "hard",
+      "counts": 4,
+      "side":   "buy",
+      "budget": "100%",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": {
+        "gaps": [ 0.5, 1.0, 2.0, 4.0 ],
+        "unit": "%"
+      },
+      "budgetDistribution": {
+        "enabled":   true,
+        "normalize": true,
+        "vals":      [ 1, 1, 2, 4 ],
+        "unit":      "%"
+      }
+    }
+  },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "ordersSideCurrent": { "cancel_all": true },
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsCompetition": {
+    "grid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["ageDefendedInner"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": ["ageDefendedInner"],
+      "orderStepPercentage": 0.2,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["buyGrid"]
+    }
+  },
+
+  "states": {
+    "guardLoss": {            // stopBuyLossPct'ten fazla düşen varlık artık alınmaz; toparlanana kadar tutulur
+      "check":     "openGainPct <= 0.0 - stopBuyLossPct",
+      "onTrue":    "ordersSideCurrent.cancel_all",
+      "onFalse":   "ready",
+      "onUnknown": "ready"
+    },
+    "ready": {
+      "check":     "marketSummary.bestBid > 0",
+      "onTrue":    "grid",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "guardLoss",
+  "stateBeginSell": "ready",
+
+  "rateLimitations": {
+    "sec":  0.1,
+    "min":  6,
+    "hour": "+",
+    "day":  "+"
+  },
+
+  "errorHandling": {
+    "enabled": true,
+    "roundPauseThreshold": "20%",
+    "specific": {
+      "maintenance": {
+        "enabled": true,
+        "assets":  "all",
+        "endpointOnly": true,
+        "catches": ["maintenance", "unavailable"],
+        "skipAndScheduleSecs": 300
+      }
+    },
+    "always": {
+      "enabled": true,
+      "assets":  "all",
+      "endpointOnly": true,
+      "skipAndScheduleSecs": 60
+    }
+  },
+
+  "console": {
+   
+    "level": "competing"
+  }
+
+}

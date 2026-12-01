@@ -1,0 +1,88 @@
+// *****************************************************************************
+// Spot Ötesi — zincir üstü tutulan bakiyeler + kapılı hazine süpürmesi
+// *****************************************************************************
+// Bir cüzdanın USDC tutmasını izler ve sabit bir miktarı bir hazine adresine
+// yalnızca (a) gas ucuzken ve (b) cüzdan uğraşmaya değecek kadar tutarken süpürür.
+// transferImmediate olay biçimlidir, dolayısıyla iki durum kontrolü - ikisi de
+// METRİK koşulu - onun korumasıdır.
+//
+// docs/200-beyond-spot/050-blockchain-wallets.md ile eşleniktir. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainTokenTransfer": true, "capTransferExternal": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": { "usdc": { "assetId": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "label": "USDC", "atAddresses": ["main"] } },
+      "holdings": {
+        "main": { "usdc": { "target": { "amountStrategy": "fixedQuantity", "amountValue": 100 }, "tolerance": 10 } }
+      }
+    }
+  },
+
+  "metricsSimple": {
+    "chainHoldings": { "amountHuman": true, "valueInMain": true },   // kapsam = holding
+    "gasPrice":      { "current": true }                              // zincir geneli
+  },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsChain": {
+    "sweepUsdc": {
+      "verb":           "transferImmediate",
+      "route":          { "vault": "eth" },
+      "fromAddress":    "main",
+      "toAddress":      "0xTREA5000000000000000000000000000000000099",  // harici hazine
+      "asset":          "usdc",
+      "amountStrategy": "fixedQuantity",
+      "amountValue":    500
+    }
+  },
+
+  // holding kapsamı "default" adlı durumda başlar (stateBegin bloğu yok).
+  "states": {
+    "default":     { "check": "gasPrice.current <= 40",         "onTrue": "checkAmount", "onFalse": "misc.skip", "onUnknown": "misc.skip" },
+    "checkAmount": { "check": "chainHoldings.amountHuman > 600", "onTrue": "sweepUsdc",   "onFalse": "misc.skip", "onUnknown": "misc.skip" }
+  },
+
+  "rateLimitations": { "sec": 0.02, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

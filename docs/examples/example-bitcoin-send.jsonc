@@ -1,0 +1,93 @@
+// *****************************************************************************
+// Beyond Spot — native BTC send (Bitcoin chain): hot wallet -> cold storage
+// *****************************************************************************
+// Sends native BTC from an owned hot-wallet address to an external cold-storage
+// address whenever the hot balance exceeds a ~0.5 BTC reserve, sweeping the
+// surplus down. transferImmediate with asset "native" is the native-asset send,
+// and it works the same on any chain (BTC here, ETH on Ethereum, SOL on Solana).
+// transferImmediate is event-shaped, so the balance check (a METRIC) is its guard.
+//
+// Companion to docs/200-beyond-spot/050-blockchain-wallets.md. fakeMode.
+// Addresses are placeholders - replace with your provisioned Bitcoin addresses.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",   // accounting/valuation asset
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "btc": {
+        "default": true,
+        "include": ["bitcoin"],         // a Bitcoin-chain vault
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capTransferExternal": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "btc": {
+      "addresses":     { "hot": { "address": "bc1qexamplehotwallet00000000000000000000000", "isPrimary": true, "label": "Hot wallet" } },
+      "trackedTokens": { "btc": { "assetId": "native", "label": "Bitcoin", "atAddresses": ["hot"] } },
+      // Track the hot-wallet BTC balance so the state check can read it.
+      "holdings": {
+        "hot": { "btc": { "target": { "amountStrategy": "fixedQuantity", "amountValue": 0.5 }, "tolerance": 0.01 } }
+      }
+    }
+  },
+
+  "metricsSimple": { "chainHoldings": { "amountHuman": true, "valueInMain": true } },   // scope = holding
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsChain": {
+    "sweepToCold": {
+      "verb":           "transferImmediate",
+      "route":          { "vault": "btc" },
+      "fromAddress":    "hot",                                          // owned address alias
+      "toAddress":      "bc1qexamplecoldstorage0000000000000000000000", // raw external Bitcoin address
+      "asset":          "btc",                                          // the tracked token alias, whose id is "native"
+      "amountStrategy": "fixedQuantity",
+      "amountValue":    0.1
+    }
+  },
+
+  // Holding scope scans (hot, btc) and enters at the state named "default"
+  // (no stateBegin block): sweep 0.1 BTC out whenever we hold > 0.5.
+  "states": {
+    "default": {
+      "check":     "chainHoldings.amountHuman > 0.5",
+      "onTrue":    "sweepToCold",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.01, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

@@ -1,0 +1,247 @@
+// Tarif: Tahmin Piyasaları — Saatlik Yukarı-Aşağı Momentumu
+// *****************************************************************************
+// Yerel bir Limitless vault'u üzerinden saatlik bir BTC yukarı-aşağı tahmin
+// piyasasındaki olasılık sürüklenmesini sürer. Saatin son bölümünde önde giden
+// tarafa katılır — yalnızca bir giriş olasılığının üzerinde ve yalnızca olasılık
+// hâlâ tırmanıyorken — ardından bir toparlanma hedefi, bir momentum stop'u ya da
+// kapanış öncesi geri çekilmeyle çıkar. Piyasa başına sıkı bütçe; oturum başına
+// tek kontrat.
+// docs/200-beyond-spot/090-recipes/060-prediction-hourly-updown-momentum.md ile eşleniktir.
+// *****************************************************************************
+{
+  // Sonuç payları USDC cinsinden kote edilir: her pay 0 ile 1 arasında işlem görür
+  // ve sonuç doğru çıkarsa tam olarak 1 USDC öder. Fiyat = olasılık.
+  "portfolioAsset": "USDC",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  // Platform mağazasından bağlanmış bir Limitless tahmin vault'u (kimlik bilgileri:
+  // Personal API Key ve Wallet Private Key, ikisi de zorunlu; isteğe bağlı Base
+  // RPC Link yalnızca vault'tan kazanç talep etmek ve alım-satıma izin vermek için gerekir).
+  // Kalshi varyantı için include'u ["kalshi"], portfolioAsset'i "USD" yapın.
+  "vaults": {
+    "aliases": {
+      "predict": {
+        "default": true,
+        "include": ["limitless"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capPrediction": true }
+      }
+    }
+  },
+  "accountTypes": { "predict": { "spot": { "utilisation": "100%" } } },
+
+  // Varlığın KENDİSİ sonuç token kimliğidir — platformun tahmin listesinden kopyalayın.
+  // Her saatlik kontratın kendi token kimliği vardır; dolayısıyla işlem yaptığınız her
+  // saat bunu yeniden yöneltin (ya da yeni bir profil besleyin), ya da kimlik yerine
+  // seriyi "series" içinde adlandırın, örn. "series": { "market": { "series": "btc-hourly-price" } },
+  // ve strateji bir sonraki kontrata kendiliğinden geçer. Aşağıdaki yer tutucu
+  // gerçek bir piyasa değildir.
+  "fixed": {
+    "enabled": true,
+    "assetsSpecific": [
+      "70000000000000000000000000000000000000000000000000000000000000000000000001"
+    ]
+  },
+
+  // Sert sınırlar: kısa ömürlü tek bir ikili kontrat, büyüklüğü değil harçlığı hak eder.
+  "budget": {
+    "portfolio": "10%",
+    "dust": 1,
+    "default": {
+      "compete": 25,
+      "max": 25,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  // Tüm eşikler tek bir yerde. Fiyatlar olasılıktır (0..1), yüzde sabitleri göreli
+  // fiyat hareketleri üzerinde, dakikalar ise duvar saati üzerinde çalışır.
+  "metricsConstant": {
+    "entryProb": 0.62,        // yalnızca önde giden taraf bu olasılıkta ya da üzerinde alış verdiğinde katıl
+    "stopProb": 0.55,         // momentum başarısız oldu — alış buraya geri çökerse çık
+    "takeProfitPct": 6,       // ortalama girişimize göre %6 olasılık kazancında çık
+    "windowStartMin": 35,     // saatin 35. dakikasından önce giriş yok
+    "standDownMin": 54        // 54. dakikadan itibaren: giriş yok, alışları iptal et, temizle
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true,
+      "lastPrice": { "approximate": true }
+    },
+    "balance": {
+      "avgBuyPrice": true,
+      "converted_total": true
+    },
+    "now": {
+      "minutes": true         // saatin dakikası giriş penceresini ve geri çekilmeyi sürer
+    }
+  },
+
+  // Kısa bir olasılık penceresi: önde giden taraf hâlâ yukarı mı sürükleniyor?
+  "metricsTemporal": {
+    "probWindow": {
+      "use": "marketSummary.lastPrice",
+      "binSecs": 30,
+      "counts": 10,           // 10 bin x 30sn = 5 dakikalık sürüklenme bağlamı
+      "minimumBins": 4,
+      "calculate": {
+        "change": "change"    // pencere boyunca yüzde değişim
+      }
+    }
+  },
+
+  "limitsSimple": {
+    "innerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "buy"  },
+    "outerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 3, "side": "buy"  },
+    "innerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" },
+    "outerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 5, "side": "sell" },
+    "rushSellInner": { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "sell" },
+    "rushSellOuter": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" }
+  },
+
+  "ordersLimitSimple": {
+    // Giriş: defterin tepesinde tek bir agresif alış emri (hard = diğerlerini bir tick geç)
+    "joinBid": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.1%",
+      "budget": "100%",
+      "side": "buy"
+    },
+    // Kâr al: tek bir agresif satış emri, çünkü kazanç bir alıcıyı bekleyebilir
+    "exitAsk": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.1%",
+      "budget": "100%",
+      "side": "sell"
+    },
+    // Zorunlu çıkış ve stop: hesaplanan haliyle en iyi alış fiyatından, böylece orada bekleyen alışları alır
+    "rushExit": {
+      "mode": "direct",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0%",
+      "budget": "100%",
+      "side": "sell"
+    }
+  },
+
+  // Durumların bunları çağırabilmesi için tanımlandı: geri çekilme, bekleyen alışları
+  // cancel_all ile çeker ve skip her sessiz dalı kapsar
+  "actionsSimple": {
+    "ordersSideCurrent": { "cancel_all": true },
+    "misc": { "skip": true }
+  },
+
+  "actionsCompetition": {
+    "joinLeader": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.2,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["joinBid"]
+    },
+    "exitShares": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerSell"],
+      "limitsOuter": ["outerSell"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.2,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["exitAsk"]
+    },
+    "exitAtBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["rushSellInner"],
+      "limitsOuter": ["rushSellOuter"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.2,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["rushExit"]
+    }
+  },
+
+  "states": {
+    // *** Alış zinciri: zaman penceresi -> olasılık eşiği -> sürüklenme ***
+    "buyWindow": {
+      "check":     "now.minutes >= windowStartMin && now.minutes < standDownMin",
+      "onTrue":    "buyThreshold",
+      "onFalse":   "ordersSideCurrent.cancel_all",
+      "onUnknown": "misc.skip"
+    },
+    "buyThreshold": {
+      "check":     "marketSummary.bestBid >= entryProb",
+      "onTrue":    "buyDrift",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "buyDrift": {
+      "check":     "probWindow.change > 0",
+      "onTrue":    "joinLeader",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+
+    // *** Satış zinciri: zorunlu çıkış -> momentum stop -> kâr al ***
+    "sellForcedExit": {
+      "check":     "now.minutes >= standDownMin",
+      "onTrue":    "exitAtBid",
+      "onFalse":   "sellStop",
+      "onUnknown": "misc.skip"
+    },
+    "sellStop": {
+      "check":     "marketSummary.bestBid <= stopProb",
+      "onTrue":    "exitAtBid",
+      "onFalse":   "sellTakeProfit",
+      "onUnknown": "misc.skip"
+    },
+    "sellTakeProfit": {
+      "check":     "100 * (marketSummary.bestBid / balance.avgBuyPrice) - 100 >= takeProfitPct",
+      "onTrue":    "exitShares",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "buyWindow",
+  "stateBeginSell": "sellForcedExit",
+
+  // Bir saatlik kontratı takip edecek kadar hızlı, mekânı boğmayacak kadar yavaş
+  "rateLimitations": {
+    "sec":  1,
+    "min":  "+",
+    "hour": "+",
+    "day":  "+"
+  },
+
+  // Saatlik defterler kapanışa yakın hırçınlaşır — mekân hatalarını soğur, kısa süre sonra yeniden dene
+  "errorHandling": {
+    "enabled": true,
+    "roundPauseThreshold": "30%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": true,
+      "skipAndScheduleSecs": 15
+    }
+  },
+
+  "console": {
+    "level": "competing"
+  }
+
+}

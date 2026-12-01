@@ -1,0 +1,84 @@
+// *****************************************************************************
+// Spot Ötesi — alt hesap transferi (ana -> "deskA" alt hesabı)
+// *****************************************************************************
+// ANA hesabın spot cüzdanından kayıtlı bir "deskA" alt hesabını, 5000 USDT
+// hedefine kadar fonlar. Boş fromSubAccount = ana; toSubAccount ise alt hesabı
+// seçer. ana->alt yolu capTransferMain2Sub ile kapılanır. "to-positive" yönü
+// yalnızca alt hesabı üste tamamlar.
+//
+// docs/200-beyond-spot/020-funding-and-transfers.md ile eşleniktir. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capTransferMain2Sub": true }
+      }
+    }
+  },
+
+  "accountTypes": { "primary": { "spot": { "utilisation": "100%" } } },
+
+  // Okuma, aşağıdaki transferin yaptığı gibi, hem hangi para birimini hem de hangi cüzdanı kastettiğini adlandırır.
+  "metricsSimple": { "accountBalance": { "total": { "targetAsset": "USDT", "route": { "accType": "spot" } } } },
+
+  "actionsTransfer": {
+    "fundDeskA": {
+      "route":          { "vault": "primary" },
+      "from":           "spot", "fromSubAccount": "",       // ana hesap
+      "to":             "spot", "toSubAccount":   "deskA",  // kayıtlı alt hesap
+      "asset":          "USDT",
+      "target":         "5000",
+      "tolerance":      "100",
+      "stepStrategy":   "deltaToTarget",
+      "side":           "to-positive",
+      "rateFactor":     1.0                                 // bunun tura göre ne kadar hızlı çalışabileceği
+    }
+  },
+
+  // accountType kapsamı "default" adlı durumdan girer (stateBegin bloğu yok).
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "states": {
+    "default": {
+      "check":     "accountBalance.total >= 0",
+      "onTrue":    "fundDeskA",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.05, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

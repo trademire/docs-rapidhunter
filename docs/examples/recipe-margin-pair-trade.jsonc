@@ -1,0 +1,118 @@
+// *****************************************************************************
+// Recipe: Margin Pair Trade (long BTC / short ETH)
+// *****************************************************************************
+// On cross-margin: go LONG BTC (buy) and SHORT ETH (borrow ETH, then sell it).
+// Tags pin each asset to its legs via the unified stateBegin: BTC trades only on
+// the buy side; ETH borrows on its buy-side scan and sells on its sell-side
+// scan. State checks are METRIC conditions; the margin-health guard is a LIMIT
+// on the borrow action. Action names are referenced bare in onTrue.
+// Companion to docs/200-beyond-spot/090-recipes/030-margin-pair-trade.md.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capMarginCross": true }
+      }
+    }
+  },
+  "accountTypes": { "primary": { "margin-cross": { "utilisation": "100%" } } },
+
+  "fixed": {
+   
+    "enabled": true,
+    "duplex": false,
+    "assetsSpecific": ["BTC", "ETH"],
+    "tags": { "longLeg": ["BTC"], "shortLeg": ["ETH"] }
+  },
+  "budget": { "portfolio": "50%", "dust": 1, "default": { "compete": 50, "max": 50, "tolerance": 0, "keep": 0 } },
+
+  // Short-leg enabler: borrow 1 ETH (cap 2) so it can be sold short.
+  "borrowed": {
+    "ethBorrow": {
+      "route": { "vault": "primary", "accType": "margin-cross" },
+      "asset": "ETH",
+      "isolatedTradePair": null,
+      "target": { "amountStrategy": "fixedQuantity", "amountValue": 1.0, "maxAmount": 2.0 },
+      "tolerance": "5%"
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": { "bestBid": true, "bestAsk": true },
+    // Margin health is read per currency, so the reading names the borrowed one.
+    "marginHealth":  { "marginLevel": { "targetAsset": "ETH" }, "freeMargin": { "targetAsset": "ETH" } },
+    "borrowed":      { "amount": true }
+  },
+
+  "limitsSimple": {
+    "buyInner":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "buy" },
+    "buyOuter":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 3, "side": "buy" },
+    "sellInner": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" },
+    "sellOuter": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 3, "side": "sell" }
+  },
+  // The margin-health guard is a METRIC condition in the borrow state below. The
+  // marginHealthFloor limit helper is not worked out yet and would never fire.
+
+  "ordersLimitSimple": {
+    "buyLeg":  { "route": { "vault": "primary", "accType": "margin-cross" }, "mode": "soft", "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] }, "price": "0.2%", "budget": "100%", "side": "buy" },
+    "sellLeg": { "route": { "vault": "primary", "accType": "margin-cross" }, "mode": "soft", "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] }, "price": "0.2%", "budget": "100%", "side": "sell" }
+  },
+
+  "actionsBorrow": {
+    "reconcileEth": { "borrowed": ["ethBorrow"], "rateFactor": 1.0 }
+  },
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsCompetition": {
+    "longBtc":  { "route": { "vault": "primary", "accType": "margin-cross" }, "budgetFactor": 1.0, "rateFactor": 1.0, "limitsInner": ["buyInner"],  "limitsOuter": ["buyOuter"],  "limitsSkippable": [], "orderStepPercentage": 0.1, "orderCountPerPrice": 1, "orderDistribution": ["buyLeg"] },
+    "shortEth": { "route": { "vault": "primary", "accType": "margin-cross" }, "budgetFactor": 1.0, "rateFactor": 1.0, "limitsInner": ["sellInner"], "limitsOuter": ["sellOuter"], "limitsSkippable": [], "orderStepPercentage": 0.1, "orderCountPerPrice": 1, "orderDistribution": ["sellLeg"] }
+  },
+
+  "states": {
+    "idle":     { "check": "marketSummary.bestBid < 0", "onTrue": "misc.skip",   "onFalse": "misc.skip",  "onUnknown": "misc.skip" },
+    "doLong":   { "check": "marketSummary.bestBid > 0", "onTrue": "longBtc",      "onFalse": "misc.skip",  "onUnknown": "misc.skip" },
+    "default":  { "check": "marginHealth.marginLevel > 1.5", "onTrue": "reconcileEth", "onFalse": "misc.skip",  "onUnknown": "misc.skip" },   // borrow scope entry
+    "doShort":  { "check": "marketSummary.bestAsk > 0", "onTrue": "shortEth",     "onFalse": "misc.skip",  "onUnknown": "misc.skip" }
+  },
+  "stateBegin": {
+    "asset": {
+      "buy":  "idle",
+      "sell": "idle",
+      "tags": {
+        "longLeg":  { "enabled": true, "buy": "doLong",   "sell": "idle" },
+        "shortLeg": { "enabled": true, "buy": "idle", "sell": "doShort" }
+      }
+    }
+  },
+
+  "rateLimitations": { "sec": 0.1, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "competing" },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

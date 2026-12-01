@@ -1,0 +1,93 @@
+// *****************************************************************************
+// Spot Ötesi — native BTC gönderimi (Bitcoin zinciri): sıcak cüzdan -> soğuk depolama
+// *****************************************************************************
+// Sıcak bakiye ~0.5 BTC'lik bir rezervi aştığında, sahip olunan bir sıcak-cüzdan
+// adresinden harici bir soğuk-depolama adresine native BTC gönderir, fazlalığı
+// aşağı süpürerek. asset "native" ile transferImmediate, native-varlık gönderimidir
+// ve herhangi bir zincirde aynı şekilde çalışır (burada BTC, Ethereum'da ETH, Solana'da SOL).
+// transferImmediate olay biçimlidir, dolayısıyla bakiye kontrolü (bir METRİK) onun korumasıdır.
+//
+// docs/200-beyond-spot/050-blockchain-wallets.md ile eşleniktir. fakeMode.
+// Adresler yer tutuculardır - sağlanmış Bitcoin adreslerinizle değiştirin.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",   // muhasebe/değerleme varlığı
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "btc": {
+        "default": true,
+        "include": ["bitcoin"],         // bir Bitcoin-zinciri vault'u
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capTransferExternal": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "btc": {
+      "addresses":     { "hot": { "address": "bc1qexamplehotwallet00000000000000000000000", "isPrimary": true, "label": "Hot wallet" } },
+      "trackedTokens": { "btc": { "assetId": "native", "label": "Bitcoin", "atAddresses": ["hot"] } },
+      // Durum kontrolünün okuyabilmesi için sıcak-cüzdan BTC bakiyesini izle.
+      "holdings": {
+        "hot": { "btc": { "target": { "amountStrategy": "fixedQuantity", "amountValue": 0.5 }, "tolerance": 0.01 } }
+      }
+    }
+  },
+
+  "metricsSimple": { "chainHoldings": { "amountHuman": true, "valueInMain": true } },   // kapsam = holding
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsChain": {
+    "sweepToCold": {
+      "verb":           "transferImmediate",
+      "route":          { "vault": "btc" },
+      "fromAddress":    "hot",                                          // sahip olunan adres alias'ı
+      "toAddress":      "bc1qexamplecoldstorage0000000000000000000000", // ham harici Bitcoin adresi
+      "asset":          "btc",                                          // kimliği "native" olan, takip edilen token alias'ı
+      "amountStrategy": "fixedQuantity",
+      "amountValue":    0.1
+    }
+  },
+
+  // Holding kapsamı (hot, btc)'yi tarar ve "default" adlı durumda başlar
+  // (stateBegin bloğu yok): > 0.5 tuttuğumuzda 0.1 BTC dışarı süpür.
+  "states": {
+    "default": {
+      "check":     "chainHoldings.amountHuman > 0.5",
+      "onTrue":    "sweepToCold",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.01, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

@@ -1,0 +1,95 @@
+// *****************************************************************************
+// Beyond Spot — cross-account transfer (funding -> spot floor)
+// *****************************************************************************
+// Keeps at least ~1000 USDT in the spot wallet, topped up from funding. The
+// transfer only moves the shortfall and stays quiet once spot is within
+// tolerance, so the state check is just a readiness gate (a metric condition).
+// side "to-positive" means it only ever tops the destination up.
+//
+// Companion to docs/200-beyond-spot/020-funding-and-transfers.md. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capTransferMain2Main": true }
+      }
+    }
+  },
+
+  "accountTypes": {
+    "primary": {
+      "funding": {},
+      "spot":    { "utilisation": "100%" }
+    }
+  },
+
+  "metricsSimple": {
+    // The reading names both the currency and the wallet it is about, as the transfer below does
+    "accountBalance": {
+      "total": { "targetAsset": "USDT", "route": { "accType": "spot" } },
+      "free":  { "targetAsset": "USDT", "route": { "accType": "spot" } }
+    }   // scope = accountType
+  },
+
+  // The transfer carries its own target/tolerance and self-gates.
+  "actionsTransfer": {
+    "topUpSpot": {
+      "route":        { "vault": "primary" },
+      "from":         "funding",
+      "to":           "spot",
+      "asset":        "USDT",
+      "target":       "1000",
+      "tolerance":    "50",
+      "stepStrategy": "deltaToTarget",
+      "side":         "to-positive",
+      "rateFactor":   1.0
+    }
+  },
+
+  // accountType scope enters at the state named "default" (no stateBegin block).
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "states": {
+    "default": {
+      "check":     "accountBalance.total >= 0",   // metric gate; the transfer acts only when spot is below target
+      "onTrue":    "topUpSpot",                    // refer to the transfer by name
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.1, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

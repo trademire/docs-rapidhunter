@@ -1,0 +1,161 @@
+// *****************************************************************************
+// Rapid Hunter — first profile
+// *****************************************************************************
+// A passive bidder on BTC and ETH. Sits 0.5% below best bid, never crosses
+// the spread, never sells. Runs in fakeMode so nothing reaches the exchange.
+//
+// Companion to docs/012-getting-started.md. Read that walkthrough alongside.
+// *****************************************************************************
+{
+  // -------------------------------------------------------------------------
+  // Profile basics
+  // -------------------------------------------------------------------------
+  "portfolioAsset": "USDT",       // accounting in USDT; default market is X/USDT
+  "useBuySide": true,             // act on buys
+  "useSellSide": false,           // do not act on sells
+  "fakeMode": true,               // dry-run; auto-stops after 24 hours (fakeModeHours)
+  "insistBuySideIfHold": false,   // only buy assets that pass our filters
+  "radarHours": 0,                // no leftover temporal tracking
+
+  // -------------------------------------------------------------------------
+  // Assets
+  // -------------------------------------------------------------------------
+  "fixed": {
+   
+    "enabled": true,
+    "duplex": false,
+    "assetsSpecific": ["BTC", "ETH"]
+  },
+
+  // -------------------------------------------------------------------------
+  // Budget
+  // -------------------------------------------------------------------------
+  "budget": {
+    "portfolio": "100%",
+    "dust": 1,
+    "default": {
+      "compete": 10,
+      "max": 10,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Metrics
+  // -------------------------------------------------------------------------
+  "metricsConstant": {
+    "passiveBidPct": 0.5          // also used in the state check below
+  },
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Limits
+  // -------------------------------------------------------------------------
+  "limitsSimple": {
+    "atBestBid": {
+      "refMetric": "marketSummary.bestBid",
+      "percentageOffset": 0,
+      "side": "buy"
+    },
+    "fivePctBelow": {
+      "refMetric": "marketSummary.bestBid",
+      "percentageOffset": 5,
+      "side": "buy"
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Order distribution
+  // -------------------------------------------------------------------------
+  "ordersLimitSimple": {
+    "passiveBid": {
+      "mode": "soft",
+      "limits": {
+        "inherit": true,
+        "innerExtra": [],
+        "outerExtra": [],
+        "skippable": []
+      },
+      "price": "0.5%",
+      "budget": "100%",
+      "side": "buy"
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Competition action
+  // -------------------------------------------------------------------------
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsCompetition": {
+    "placePassiveBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["atBestBid"],
+      "limitsOuter": ["fivePctBelow"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.1,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["passiveBid"]
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // States
+  // -------------------------------------------------------------------------
+  "states": {
+    "checkSpread": {
+      "check": "100 * (marketSummary.bestAsk - marketSummary.bestBid) / marketSummary.bestBid <= passiveBidPct",
+      "onTrue":    "tryPlace",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "tryPlace": {
+      "check": "marketSummary.bestBid > 0",
+      "onTrue":    "placePassiveBid",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy": "checkSpread",
+  "stateBeginSell": "checkSpread",
+
+  // -------------------------------------------------------------------------
+  // Rate limits
+  // -------------------------------------------------------------------------
+  "rateLimitations": {
+    "sec": 0.1,
+    "min": "+",
+    "hour": "+",
+    "day": "+"
+  },
+
+  // -------------------------------------------------------------------------
+  // Console
+  // -------------------------------------------------------------------------
+  "console": {
+   
+    "level": "competing"
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

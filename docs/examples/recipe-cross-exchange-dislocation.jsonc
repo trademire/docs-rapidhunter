@@ -1,0 +1,183 @@
+// *****************************************************************************
+// Recipe: Cross-Exchange Dislocation
+// *****************************************************************************
+// Buy on the current exchange while its last price sits below the platform's
+// cross-exchange aggregate; sell once the gap closes and we are in profit.
+// Requires platform metrics - there is no local way to know the aggregate.
+// Companion to docs/015-recipes/050-cross-exchange-dislocation.md.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  "fixed": {
+    "enabled": true,
+    "assetsSpecific": ["BTC", "ETH", "SOL", "XRP", "ADA"]
+  },
+
+  "budget": {
+    "portfolio": "100%",
+    "dust": 1,
+    "default": {
+      "compete": 25,
+      "max": 25,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  "metricsConstant": {
+    "dislocationEntry":   -0.75,
+    "dislocationConfirm": -0.40,
+    "reversionExit":      -0.10,
+    "takeProfitPct":       0.50,
+    "minExchanges":        5
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true,
+      "lastPrice": { "approximate": true }
+    },
+    "balance": {
+      "avgBuyPrice": true,
+      "converted_total": true
+    }
+  },
+
+  "metricsPlatform": {
+    "aggLast": {
+      "use": "markets.ticker.lastPrice"
+    },
+    "curLast": {
+      "use": "markets.ticker.lastPrice",
+      "override": { "venue": "current" }
+    },
+    "exchangeCount": {
+      "use": "markets.ticker.nrOfExchanges"
+    },
+    "tagIsBluechip": {
+      "use": "assets.assetProfile.tags",
+      "project": { "contains": "bluechip" }
+    }
+  },
+
+  "metricsFunctional": {
+    "dislocationPct": "100.0 * (marketSummary.lastPrice / aggLast) - 100.0",
+    "venueGapPct":    "100.0 * (curLast / aggLast) - 100.0",
+    "profitPct":      "100.0 * (marketSummary.bestBid / balance.avgBuyPrice) - 100.0"
+  },
+
+  "limitsSimple": {
+    "innerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0,   "side": "buy"  },
+    "outerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0.5, "side": "buy"  },
+    "innerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0,   "side": "sell" },
+    "outerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0.5, "side": "sell" }
+  },
+
+  "ordersLimitSimple": {
+    "dislocationBuy": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.05%",
+      "budget": "100%",
+      "side": "buy"
+    },
+    "reversionSell": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.05%",
+      "budget": "100%",
+      "side": "sell"
+    }
+  },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round, used below for unknown readings
+    }
+  },
+
+  "actionsCompetition": {
+    "dislocationBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.05,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["dislocationBuy"]
+    },
+    "reversionAsk": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerSell"],
+      "limitsOuter": ["outerSell"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.05,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["reversionSell"]
+    }
+  },
+
+  "states": {
+    "gateAsset": {
+      "check":     "tagIsBluechip == 1 && exchangeCount >= minExchanges",
+      "onTrue":    "checkDislocation",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "checkDislocation": {
+      "check":     "dislocationPct <= dislocationEntry && venueGapPct <= dislocationConfirm",
+      "onTrue":    "dislocationBid",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "checkReversion": {
+      "check":     "dislocationPct >= reversionExit && profitPct >= takeProfitPct",
+      "onTrue":    "reversionAsk",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "gateAsset",
+  "stateBeginSell": "checkReversion",
+
+  "rateLimitations": {
+    "sec": "+",               // No per-second cap, so the per-minute cap below carries the pacing
+    "min": 12,                // Compete at most 12 times per minute for a given asset
+    "hour": "+",
+    "day": "+"
+  },
+
+  "errorHandling": {                // Let a failing venue pause the asset briefly rather than stopping
+    "enabled": true,
+    "roundPauseThreshold": "25%",    // Pause the round once a quarter of the assets are erroring
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  },
+
+  "reporting": {                    // Send the dislocation figures up so they can be watched
+    "enabled": true,
+    "metrics": {                    // Each metric is named and switched on
+      "curLast": true,
+      "aggLast": true,
+      "dislocationPct": true,
+      "exchangeCount": true
+    }
+  },
+
+  "console": {
+    "level": "competing"
+  }
+}

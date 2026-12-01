@@ -1,0 +1,117 @@
+// *****************************************************************************
+// Tarif: Bütçe Ölçeklendirmeli DCA
+// *****************************************************************************
+// Premium birikim. En iyi alışın %1-5 altında 5 emirli merdiven, daha derin
+// emirlerin daha büyük olması için kuadratik bütçe ağırlığı. Sadece BTC ve
+// ETH (etiketli). docs/015-recipes/030-dca-with-budget-scaling.md ile eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": false,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  "fixed": {
+   
+    "enabled": true,
+    "duplex": false,
+    "assetsSpecific": ["BTC", "ETH"],
+    "tags": {
+      "premium": ["BTC", "ETH"]
+    }
+  },
+
+  "budget": {
+    "portfolio": "100%",
+    "dust": 1,
+    "default": { "compete": 0, "max": 0, "tolerance": 0, "keep": 0 },
+    "byTags": {
+      "premium": { "compete": 200, "max": 200, "tolerance": 0, "keep": 0 }
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true
+    }
+  },
+
+  "limitsSimple": {
+    "innerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "buy" },
+    "outerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 8, "side": "buy" }
+  },
+
+  "ordersLimitFunctional": {
+    "dcaLadder": {
+      "mode":   "soft",
+      "counts": 5,
+      "side":   "buy",
+      "budget": "100%",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "variable": "x",
+      "price":    { "gapFunction": "x", "unit": "%" },
+      "budgetDistribution": {
+        "enabled":      true,
+        "normalize":    true,
+        "distFunction": "x * x",
+        "unit":         "%"
+      }
+    }
+  },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsCompetition": {
+    "dca": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.5,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["dcaLadder"]
+    }
+  },
+
+  "states": {
+    "ready": {
+      "check":     "marketSummary.bestBid > 0",
+      "onTrue":    "dca",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "ready",
+  "stateBeginSell": "ready",
+
+  "rateLimitations": {
+    "sec":  0.01,
+    "min":  1,
+    "hour": "+",
+    "day":  "+"
+  },
+
+  "console": {
+   
+    "level": "competing"
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

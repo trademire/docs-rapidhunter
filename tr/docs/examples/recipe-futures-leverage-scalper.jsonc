@@ -1,0 +1,108 @@
+// *****************************************************************************
+// Tarif: Vadeli Kaldıraç Scalper
+// *****************************************************************************
+// ~%50 nominal değerde 3x izole-marjin BTC perpetual LONG'u her tur yakınsanmış
+// halde korur. Likidasyon ve kaldıraç korumaları, long ve short durum
+// kontrollerindeki metrik koşullarıdır ve reconcile'ı tehlikeye yakınken geri
+// çeker; flat kontrolü bir fiyat bekler. Talep üzerine düzleştirmek için
+// target.side'ı "flat" yapın.
+// docs/200-beyond-spot/090-recipes/020-futures-leverage-scalper.md ile eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  // Binance, USDT teminatlı perpetual'larını futures-usdtm altında binance-futures-usdtm vault'unda işler
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance-futures-usdtm"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capFuturesUSDTM": true }
+      }
+    }
+  },
+  "accountTypes": { "primary": { "futures-usdtm": { "utilisation": "100%" } } },
+
+  "positions": {
+    "btcScalp": {
+      "route":          { "vault": "primary", "accType": "futures-usdtm" },
+      "contractSymbol": "BTCUSDT",
+      "target": {
+        "side":                 "long",
+        "sizeStrategy":         "fixedNotional",
+        "sizeValue":            "50%",
+        "leverage":             3,
+        "marginMode":           "isolated",
+        "marginAmountStrategy": "fixedNotional",
+        "marginAmountValue":    "17%",      // para: pozisyonun 3x'teki kendi marjini (50% / 3) ve biraz fazlası
+        "positionMode":         "one-way"
+      },
+      "tolerance": { "size": "3%", "leverage": 0, "margin": "10%" }
+    }
+  },
+
+  "metricsSimple": {
+    // Pozisyon okumaları ait oldukları kontratı adlandırır. Adlandırılmazsa
+    // yürütülen pozisyon yerine ilk gelen varlık için yanıt verirlerdi.
+    "position":    {
+      "size":             { "route": { "contractSymbol": "BTCUSDT" } },
+      "leverage":         { "route": { "contractSymbol": "BTCUSDT" } },
+      "liquidationPrice": { "route": { "contractSymbol": "BTCUSDT" } },
+      "markPrice":        { "route": { "contractSymbol": "BTCUSDT" } },
+      "isLong":           { "route": { "contractSymbol": "BTCUSDT" } }
+    },
+    "fundingRate": { "currentRate": true }
+  },
+
+  // Risk korumaları, aşağıdaki durum kontrolündeki METRİK koşullarıdır, limit değil:
+  // adı geçen limit yardımcıları henüz işlenmedi ve hiç devreye girmezdi.
+
+  "actionsPosition": {
+    "reconcile": {
+      "positions":  ["btcScalp"],
+      "rateFactor": 2.0
+    }
+  },
+
+  // contract kapsamı, canlı yöne göre long/short/flat durumundan girer (stateBegin bloğu yok).
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "states": {
+    // Flat: korunacak açık bir şey yok, bu yüzden açmadan önce yalnızca bir fiyat bekle.
+    "flat":  { "check": "position.markPrice > 0", "onTrue": "reconcile", "onFalse": "misc.skip", "onUnknown": "misc.skip" },
+
+    // Açık: kaldıraç 3x'i aşmışsa ya da mark fiyatı likidasyona %15 yaklaşmışsa geri çekil.
+    "long":  { "check": "position.leverage <= 3 && (position.markPrice - position.liquidationPrice) / position.markPrice > 0.15", "onTrue": "reconcile", "onFalse": "misc.skip", "onUnknown": "misc.skip" },
+    "short": { "check": "position.leverage <= 3 && (position.liquidationPrice - position.markPrice) / position.markPrice > 0.15", "onTrue": "reconcile", "onFalse": "misc.skip", "onUnknown": "misc.skip" }
+  },
+
+  "rateLimitations": { "sec": 0.2, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

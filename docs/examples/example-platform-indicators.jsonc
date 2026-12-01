@@ -1,0 +1,135 @@
+// *****************************************************************************
+// Platform indicators and macro indices
+// *****************************************************************************
+// Buys only when the platform's own indicators agree the asset has fallen and
+// the wider market is not falling apart. Nothing here is computed locally: the
+// indicators arrive already calculated over the platform's price history.
+//
+// Companion to docs/040-metrics/025-platform-metrics.md, sections "Technical
+// indicators" and "Macro indices".
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": false,
+  "fakeMode": true,
+
+  "fixed": {
+    "enabled": true,
+    "assetsSpecific": ["BTC", "ETH", "SOL"]
+  },
+
+  "metricsConstant": {
+    "fallenBelow": -3.0,         // Buy only when the day is down at least this much, in percent
+    "trendConfirm": 0,           // And the weekly trend is not pointing down
+    "bandBreach": 0,             // And the price has dropped out of the lower band of the day
+    "indexFloor": -3,            // Refuse to act once the market index fell more than this in a day, in percent
+    "minConstituents": 10,       // The index must be built from enough assets to mean something
+    "minVenues": 5               // And the price behind the indicators from enough exchanges
+  },
+
+  "metricsPlatform": {
+    // *** Indicators - each one is already a number, so nothing is reduced ***
+    "dayMove": {
+      "use": "markets.marketIndicators.changePct25_val", // The computed change over a fixed lookback
+      "override": { "interval": "1h" }                   // Twenty-five hourly candles, so about a day
+    },
+    "dayLowBand": {                                      // Same answer as above, so no extra request
+      "use": "markets.marketIndicators.bollinger2sd_lower",
+      "override": { "interval": "1h" }
+    },
+    "venueBreadth": {                        // How many venues the price behind it came from
+      "use": "markets.ticker.nrOfExchanges"
+    },
+    "emaSlow": {                                         // A slower reading, so a second declaration
+      "use": "markets.marketIndicators.ema21_val",
+      "override": { "interval": "4h" }                   // Twenty-one four-hour candles, so about three days
+    },
+
+    // *** A macro index - already a number, so no reduction is needed ***
+    "indexMove": {                        // How far the index moved in a day, in percent for a composed index
+      "use": "macro.macroIndexGet.change24h",
+      "override": { "indexKey": "crypto20" }
+    },
+    "indexWidth": {                       // How many assets compose it
+      "use": "macro.macroIndexGet.nrOfConstituents",
+      "override": { "indexKey": "crypto20" }
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true
+    }
+  },
+
+  "metricsFunctional": {
+    // Above its slower average is a trend that is not falling
+    "trendGap": "100.0 * (marketSummary.bestBid / emaSlow) - 100.0",
+
+    // Below the lower band of the day, in percent, so negative means outside it
+    "bandGap": "100.0 * (marketSummary.bestBid / dayLowBand) - 100.0"
+  },
+
+  "limitsSimple": {
+    "innerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 0,   "side": "buy" },
+    "outerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 0.5, "side": "buy" }
+  },
+
+  "ordersLimitSimple": {
+    "oversoldBuy": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.05%",
+      "budget": "100%",
+      "side": "buy"
+    }
+  },
+
+  "actionsSimple": {
+    "misc": {
+      "skip": true
+    }
+  },
+
+  "actionsCompetition": {
+    "oversoldBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.05,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["oversoldBuy"]
+    }
+  },
+
+  "states": {
+    // The index gate comes first: a weak or thinly composed market stands us down
+    "gateMarket": {
+      "check":     "indexMove >= indexFloor && indexWidth >= minConstituents",
+      "onTrue":    "gateBreadth",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    // Then insist the price behind the indicators came from enough venues
+    "gateBreadth": {
+      "check":     "venueBreadth >= minVenues",
+      "onTrue":    "checkOversold",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "checkOversold": {
+      "check":     "dayMove <= fallenBelow && bandGap <= bandBreach && trendGap >= trendConfirm",
+      "onTrue":    "oversoldBid",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy": "gateMarket",
+
+  "console": {
+    "level": "competing"
+  }
+}

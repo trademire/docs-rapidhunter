@@ -1,0 +1,99 @@
+// *****************************************************************************
+// Tarif: LP Yeniden Dengeleyici
+// *****************************************************************************
+// Portföyün ~%40'ında, %5 aralıklı bir Uniswap V3 USDC/ETH likidite pozisyonunu
+// korur; fiyat bant merkezinden %10 saptığında yeniden aralıklayarak. liquidity
+// fiili hedef biçimlidir (idempotent), dolayısıyla durum kontrolü, gas yüksekken
+// işi de erteleyen bir metrik geçididir.
+// docs/200-beyond-spot/090-recipes/050-lp-rebalancer.md ile eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainDexLiquidity": true, "capChainDexSwap": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": {
+        "eth":  { "assetId": "native",                                     "label": "Ether" },
+        "usdc": { "assetId": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "label": "USDC", "atAddresses": ["main"] }
+      }
+    }
+  },
+
+  "dexState": {
+    "eth": {
+      "pools": {
+        "uniUsdcEth": { "poolAddress": "0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8", "label": "uniV3 USDC/ETH 0.05%", "protocol": "uniswap-v3", "tokenA": "usdc", "tokenB": "eth" }
+      },
+      "lpPositions": {
+        "core": {
+          "pool": "uniUsdcEth",
+          "fromAddress": "main",
+          "target": { "liquidityStrategy": "fixedNotional", "liquidityValue": "40%", "rangeWidth": "5%", "rebalanceWhenDriftPct": 10 }
+        }
+      }
+    }
+  },
+
+  "metricsSimple": {
+    "dexLpPosition": { "valueInMain": true, "isInRange": true, "feesEarned": true },
+    "dexPool":       { "currentPriceTick": true },
+    "gasPrice":      { "current": true }
+  },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsDex": {
+    "syncLiquidity": { "verb": "liquidity", "route": { "vault": "eth" }, "lpPositions": ["core"] }
+  },
+
+  // pool kapsamı "default" adlı durumda başlar (stateBegin bloğu yok).
+  "states": {
+    "default": {
+      "check":     "gasPrice.current <= 40",   // metrik geçidi; liquidity fiili kendi hedefine göre kendini kapılar
+      "onTrue":    "syncLiquidity",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.02, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

@@ -1,0 +1,154 @@
+// *****************************************************************************
+// Recipe: Buy the Dip
+// *****************************************************************************
+// Buy on >3% pullback over 60 minutes; sell at >1.5% profit vs avg buy price.
+// Companion to docs/015-recipes/010-buy-the-dip.md.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  "fixed": {
+   
+    "enabled": true,
+    "assetsSpecific": ["BTC", "ETH", "SOL"]
+  },
+
+  "budget": {
+    "portfolio": "100%",
+    "dust": 1,
+    "default": {
+      "compete": 30,
+      "max": 30,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  "metricsConstant": {
+    "dipThreshold":   -3.0,
+    "takeProfitPct":   1.5,
+    "windowMins":      60
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true,
+      "lastPrice": { "approximate": true }
+    },
+    "balance": {
+      "avgBuyPrice": true,
+      "converted_total": true
+    }
+  },
+
+  "metricsTemporal": {
+    "priceWindow": {
+      "use":         "marketSummary.lastPrice",
+      "binSecs":     60,
+      "counts":      60,
+      "minimumBins": 5,
+      "calculate": {
+        "change": "change"
+      }
+    }
+  },
+
+  "limitsSimple": {
+    "innerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "buy"  },
+    "outerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 3, "side": "buy"  },
+    "innerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" },
+    "outerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 3, "side": "sell" }
+  },
+
+  "ordersLimitSimple": {
+    "scoopBuy": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.1%",
+      "budget": "100%",
+      "side": "buy"
+    },
+    "scoopSell": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.1%",
+      "budget": "100%",
+      "side": "sell"
+    }
+  },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsCompetition": {
+    "scoopBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.1,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["scoopBuy"]
+    },
+    "scoopAsk": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerSell"],
+      "limitsOuter": ["outerSell"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.1,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["scoopSell"]
+    }
+  },
+
+  "states": {
+    "checkBuy": {
+      "check":     "priceWindow.change <= dipThreshold",
+      "onTrue":    "scoopBid",
+      "onFalse":   "checkSell",
+      "onUnknown": "misc.skip"
+    },
+    "checkSell": {
+      "check":     "100 * (marketSummary.bestBid / balance.avgBuyPrice) - 100 >= takeProfitPct",
+      "onTrue":    "scoopAsk",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "checkBuy",
+  "stateBeginSell": "checkSell",
+
+  "rateLimitations": {
+    "sec": 0.1,
+    "min": "+",
+    "hour": "+",
+    "day": "+"
+  },
+
+  "console": {
+   
+    "level": "competing"
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

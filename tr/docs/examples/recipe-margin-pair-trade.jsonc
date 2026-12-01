@@ -1,0 +1,118 @@
+// *****************************************************************************
+// Tarif: Marjin Çift İşlemi (BTC long / ETH short)
+// *****************************************************************************
+// Çapraz marjinde: BTC'de LONG (al) ve ETH'de SHORT ol (ETH borçlan, sonra sat).
+// Etiketler her varlığı birleşik stateBegin aracılığıyla kendi bacaklarına sabitler: BTC yalnızca
+// alış yönünde işlem yapar; ETH alış-yönü taramasında borçlanır ve satış-yönü
+// taramasında satar. Durum kontrolleri METRİK koşullarıdır; marjin-sağlığı koruması, borçlanma
+// aksiyonundaki bir LİMİTTİR. Aksiyon adlarına onTrue'da çıplak başvurulur.
+// docs/200-beyond-spot/090-recipes/030-margin-pair-trade.md ile eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capMarginCross": true }
+      }
+    }
+  },
+  "accountTypes": { "primary": { "margin-cross": { "utilisation": "100%" } } },
+
+  "fixed": {
+   
+    "enabled": true,
+    "duplex": false,
+    "assetsSpecific": ["BTC", "ETH"],
+    "tags": { "longLeg": ["BTC"], "shortLeg": ["ETH"] }
+  },
+  "budget": { "portfolio": "50%", "dust": 1, "default": { "compete": 50, "max": 50, "tolerance": 0, "keep": 0 } },
+
+  // Short-bacak etkinleştirici: short satılabilmesi için 1 ETH borçlan (üst sınır 2).
+  "borrowed": {
+    "ethBorrow": {
+      "route": { "vault": "primary", "accType": "margin-cross" },
+      "asset": "ETH",
+      "isolatedTradePair": null,
+      "target": { "amountStrategy": "fixedQuantity", "amountValue": 1.0, "maxAmount": 2.0 },
+      "tolerance": "5%"
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": { "bestBid": true, "bestAsk": true },
+    // Marjin sağlığı para birimi başına okunur, bu yüzden okuma borçlanılanı adlandırır.
+    "marginHealth":  { "marginLevel": { "targetAsset": "ETH" }, "freeMargin": { "targetAsset": "ETH" } },
+    "borrowed":      { "amount": true }
+  },
+
+  "limitsSimple": {
+    "buyInner":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "buy" },
+    "buyOuter":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 3, "side": "buy" },
+    "sellInner": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" },
+    "sellOuter": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 3, "side": "sell" }
+  },
+  // Marjin sağlığı koruması, aşağıdaki borçlanma durumunda bir METRİK koşuludur.
+  // marginHealthFloor limit yardımcısı henüz işlenmedi ve hiç devreye girmezdi.
+
+  "ordersLimitSimple": {
+    "buyLeg":  { "route": { "vault": "primary", "accType": "margin-cross" }, "mode": "soft", "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] }, "price": "0.2%", "budget": "100%", "side": "buy" },
+    "sellLeg": { "route": { "vault": "primary", "accType": "margin-cross" }, "mode": "soft", "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] }, "price": "0.2%", "budget": "100%", "side": "sell" }
+  },
+
+  "actionsBorrow": {
+    "reconcileEth": { "borrowed": ["ethBorrow"], "rateFactor": 1.0 }
+  },
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsCompetition": {
+    "longBtc":  { "route": { "vault": "primary", "accType": "margin-cross" }, "budgetFactor": 1.0, "rateFactor": 1.0, "limitsInner": ["buyInner"],  "limitsOuter": ["buyOuter"],  "limitsSkippable": [], "orderStepPercentage": 0.1, "orderCountPerPrice": 1, "orderDistribution": ["buyLeg"] },
+    "shortEth": { "route": { "vault": "primary", "accType": "margin-cross" }, "budgetFactor": 1.0, "rateFactor": 1.0, "limitsInner": ["sellInner"], "limitsOuter": ["sellOuter"], "limitsSkippable": [], "orderStepPercentage": 0.1, "orderCountPerPrice": 1, "orderDistribution": ["sellLeg"] }
+  },
+
+  "states": {
+    "idle":     { "check": "marketSummary.bestBid < 0", "onTrue": "misc.skip",   "onFalse": "misc.skip",  "onUnknown": "misc.skip" },
+    "doLong":   { "check": "marketSummary.bestBid > 0", "onTrue": "longBtc",      "onFalse": "misc.skip",  "onUnknown": "misc.skip" },
+    "default":  { "check": "marginHealth.marginLevel > 1.5", "onTrue": "reconcileEth", "onFalse": "misc.skip",  "onUnknown": "misc.skip" },   // borçlanma kapsamı girişi
+    "doShort":  { "check": "marketSummary.bestAsk > 0", "onTrue": "shortEth",     "onFalse": "misc.skip",  "onUnknown": "misc.skip" }
+  },
+  "stateBegin": {
+    "asset": {
+      "buy":  "idle",
+      "sell": "idle",
+      "tags": {
+        "longLeg":  { "enabled": true, "buy": "doLong",   "sell": "idle" },
+        "shortLeg": { "enabled": true, "buy": "idle", "sell": "doShort" }
+      }
+    }
+  },
+
+  "rateLimitations": { "sec": 0.1, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "competing" },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

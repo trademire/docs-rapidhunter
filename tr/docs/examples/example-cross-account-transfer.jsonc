@@ -1,0 +1,95 @@
+// *****************************************************************************
+// Spot Ötesi — hesaplar arası transfer (funding -> spot tabanı)
+// *****************************************************************************
+// Spot cüzdanda en az ~1000 USDT tutar, funding'den üste tamamlanır. Transfer
+// yalnızca eksik kısmı taşır ve spot tolerans içine girdiğinde sessiz kalır;
+// dolayısıyla durum kontrolü yalnızca bir hazır-olma geçididir (bir metrik koşulu).
+// "to-positive" yönü, yalnızca hedefi üste tamamladığı anlamına gelir.
+//
+// docs/200-beyond-spot/020-funding-and-transfers.md ile eşleniktir. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capTransferMain2Main": true }
+      }
+    }
+  },
+
+  "accountTypes": {
+    "primary": {
+      "funding": {},
+      "spot":    { "utilisation": "100%" }
+    }
+  },
+
+  "metricsSimple": {
+    // Okuma, aşağıdaki transferin yaptığı gibi, hem hangi para birimini hem de hangi cüzdanı kastettiğini adlandırır
+    "accountBalance": {
+      "total": { "targetAsset": "USDT", "route": { "accType": "spot" } },
+      "free":  { "targetAsset": "USDT", "route": { "accType": "spot" } }
+    }   // kapsam = accountType
+  },
+
+  // Transfer kendi target/tolerance'ını taşır ve kendini kapılar.
+  "actionsTransfer": {
+    "topUpSpot": {
+      "route":        { "vault": "primary" },
+      "from":         "funding",
+      "to":           "spot",
+      "asset":        "USDT",
+      "target":       "1000",
+      "tolerance":    "50",
+      "stepStrategy": "deltaToTarget",
+      "side":         "to-positive",
+      "rateFactor":   1.0
+    }
+  },
+
+  // accountType kapsamı "default" adlı durumdan girer (stateBegin bloğu yok).
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "states": {
+    "default": {
+      "check":     "accountBalance.total >= 0",   // metrik geçidi; transfer yalnızca spot hedefin altındayken hareket eder
+      "onTrue":    "topUpSpot",                    // transfere adıyla başvur
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.1, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

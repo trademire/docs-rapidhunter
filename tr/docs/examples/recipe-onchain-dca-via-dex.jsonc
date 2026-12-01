@@ -1,0 +1,100 @@
+// *****************************************************************************
+// Tarif: DEX Üzerinden Zincir Üstü DCA
+// *****************************************************************************
+// Bir Uniswap V3 havuzunda 100 USDC -> ETH takas ederek ETH'ye maliyet ortalaması
+// (DCA) yapar. Saatlik hız sınırı tempoyu belirler; bir METRİK gas kontrolü, gas
+// pahalı olduğunda alımı atlar. swapImmediate olay biçimlidir, dolayısıyla hız sınırı +
+// gas kontrolü, onu bir sel yerine periyodik bir DCA yapan şeydir.
+// docs/200-beyond-spot/090-recipes/040-onchain-dca-via-dex.md ile eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainDexSwap": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": {
+        "eth":  { "assetId": "native",                                     "label": "Ether" },
+        "usdc": { "assetId": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "label": "USDC", "atAddresses": ["main"] }
+      }
+    }
+  },
+
+  "dexState": {
+    "eth": {
+      "pools": {
+        "uniUsdcEth": { "poolAddress": "0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8", "label": "uniV3 USDC/ETH 0.05%", "protocol": "uniswap-v3", "tokenA": "usdc", "tokenB": "eth" }
+      }
+    }
+  },
+
+  "metricsSimple": { "gasPrice": { "current": true } },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsDex": {
+    "dcaBuyEth": {
+      "verb":              "swapImmediate",
+      "route":             { "vault": "eth" },
+      "fromAddress":       "main",
+      "dexIdentifier":     "uniswap-v3",
+      "fromTokenContract": "usdc",
+      "toTokenContract":   "eth",
+      "amountStrategy":    "fixedQuantity",
+      "amountValue":       100,
+      "slippageBps":       50,
+      "deadlineSecs":      120
+    }
+  },
+
+  // pool kapsamı "default" adlı durumda başlar (stateBegin bloğu yok).
+  "states": {
+    "default": {
+      "check":     "gasPrice.current <= 35",   // metrik geçidi; saatlik hız sınırı tempoyu belirler
+      "onTrue":    "dcaBuyEth",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  // hour: 1  ->  saatte en fazla bir DCA alımı (en sıkı limit kazanır)
+  "rateLimitations": { "sec": "+", "min": "+", "hour": 1, "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

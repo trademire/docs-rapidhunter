@@ -1,0 +1,90 @@
+// *****************************************************************************
+// Spot Ötesi — ham kontrat çağrısı: yönetişim oyu
+// *****************************************************************************
+// contractCallRaw aracılığıyla 42 numaralı öneride bir DAO yönetişim oyu verir.
+// Ham bir çağrı olay biçimlidir, dolayısıyla buradaki idempotentlik kontratın
+// kendisinden (bir yönetişim kontratı ikinci bir oyu reddeder) artı günde bir kez
+// hız sınırından gelir. Kontrol, ucuz gas'a bağlar. Kontrat sunuyorsa, kontrolde
+// anılan, kontratın hasVoted görünümünün bir metricsContract okuması daha sıkı
+// bir koruma olurdu.
+//
+// Tahmin-piyasası örneğinden AYRI, kendi içinde bütün bir örnek.
+// docs/200-beyond-spot/060-contract-calls.md ile eşleniktir. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainContractCall": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": { "eth": { "assetId": "native", "label": "Ether" } }
+    }
+  },
+
+  "metricsSimple": { "gasPrice": { "current": true } },   // zincir geneli
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsChain": {
+    "castVote": {
+      "verb":            "contractCallRaw",
+      "route":           { "vault": "eth" },
+      "fromAddress":     "main",
+      "contractAddress": "0xGOV0000000000000000000000000000000000BB",
+      "methodSignature": "castVote(uint256,uint8)",   // proposalId, destek
+      "args":            [ 42, 1 ]                      // öneri #42, destek = 1 (lehte)
+    }
+  },
+
+  // address kapsamı "default" adlı durumda başlar (stateBegin bloğu yok).
+  "states": {
+    "default": {
+      "check":     "gasPrice.current <= 40",   // metrik geçidi; gas ucuzken gönder
+      "onTrue":    "castVote",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  // Günde bir kez - ham bir oyun, bir durum kontrolünde kullanılabilir zincir üstü
+  // "zaten oy verildi mi?" okuması yoktur, dolayısıyla tekrarları sınırlayın ve kontratın yinelenenleri reddetmesine güvenin.
+  "rateLimitations": { "sec": "+", "min": "+", "hour": "+", "day": 1 },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

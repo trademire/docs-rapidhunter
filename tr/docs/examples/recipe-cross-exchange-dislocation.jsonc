@@ -1,0 +1,183 @@
+// *****************************************************************************
+// Tarif: Borsalar Arası Kopukluk
+// *****************************************************************************
+// Son fiyatı platformun borsalar arası birleşik değerinin altında olduğu sürece
+// mevcut borsada al; fark kapanıp kâra geçince sat.
+// Platform metrikleri gerektirir - birleşik değeri yerel olarak bilmenin yolu yoktur.
+// docs/015-recipes/050-cross-exchange-dislocation.md ile eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  "fixed": {
+    "enabled": true,
+    "assetsSpecific": ["BTC", "ETH", "SOL", "XRP", "ADA"]
+  },
+
+  "budget": {
+    "portfolio": "100%",
+    "dust": 1,
+    "default": {
+      "compete": 25,
+      "max": 25,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  "metricsConstant": {
+    "dislocationEntry":   -0.75,
+    "dislocationConfirm": -0.40,
+    "reversionExit":      -0.10,
+    "takeProfitPct":       0.50,
+    "minExchanges":        5
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true,
+      "lastPrice": { "approximate": true }
+    },
+    "balance": {
+      "avgBuyPrice": true,
+      "converted_total": true
+    }
+  },
+
+  "metricsPlatform": {
+    "aggLast": {
+      "use": "markets.ticker.lastPrice"
+    },
+    "curLast": {
+      "use": "markets.ticker.lastPrice",
+      "override": { "venue": "current" }
+    },
+    "exchangeCount": {
+      "use": "markets.ticker.nrOfExchanges"
+    },
+    "tagIsBluechip": {
+      "use": "assets.assetProfile.tags",
+      "project": { "contains": "bluechip" }
+    }
+  },
+
+  "metricsFunctional": {
+    "dislocationPct": "100.0 * (marketSummary.lastPrice / aggLast) - 100.0",
+    "venueGapPct":    "100.0 * (curLast / aggLast) - 100.0",
+    "profitPct":      "100.0 * (marketSummary.bestBid / balance.avgBuyPrice) - 100.0"
+  },
+
+  "limitsSimple": {
+    "innerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0,   "side": "buy"  },
+    "outerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0.5, "side": "buy"  },
+    "innerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0,   "side": "sell" },
+    "outerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0.5, "side": "sell" }
+  },
+
+  "ordersLimitSimple": {
+    "dislocationBuy": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.05%",
+      "budget": "100%",
+      "side": "buy"
+    },
+    "reversionSell": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.05%",
+      "budget": "100%",
+      "side": "sell"
+    }
+  },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma; aşağıda bilinmeyen ölçümler için kullanılır
+    }
+  },
+
+  "actionsCompetition": {
+    "dislocationBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.05,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["dislocationBuy"]
+    },
+    "reversionAsk": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerSell"],
+      "limitsOuter": ["outerSell"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.05,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["reversionSell"]
+    }
+  },
+
+  "states": {
+    "gateAsset": {
+      "check":     "tagIsBluechip == 1 && exchangeCount >= minExchanges",
+      "onTrue":    "checkDislocation",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "checkDislocation": {
+      "check":     "dislocationPct <= dislocationEntry && venueGapPct <= dislocationConfirm",
+      "onTrue":    "dislocationBid",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "checkReversion": {
+      "check":     "dislocationPct >= reversionExit && profitPct >= takeProfitPct",
+      "onTrue":    "reversionAsk",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "gateAsset",
+  "stateBeginSell": "checkReversion",
+
+  "rateLimitations": {
+    "sec": "+",               // Saniye başına sınır yok, tempoyu aşağıdaki dakika sınırı taşır
+    "min": 12,                // Bir varlık için dakikada en fazla 12 kez kapış
+    "hour": "+",
+    "day": "+"
+  },
+
+  "errorHandling": {                // Hata veren bir borsa stratejiyi durdurmak yerine varlığı kısaca duraklatsın
+    "enabled": true,
+    "roundPauseThreshold": "25%",    // Varlıkların dörtte biri hata verdiğinde turu duraklat
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  },
+
+  "reporting": {                    // Kopukluk rakamlarını izlenebilmeleri için yukarı gönder
+    "enabled": true,
+    "metrics": {                    // Her metrik adlandırılır ve açılır
+      "curLast": true,
+      "aggLast": true,
+      "dislocationPct": true,
+      "exchangeCount": true
+    }
+  },
+
+  "console": {
+    "level": "competing"
+  }
+}

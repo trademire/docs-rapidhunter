@@ -1,0 +1,84 @@
+// *****************************************************************************
+// Beyond Spot — sub-account transfer (main -> sub-account "deskA")
+// *****************************************************************************
+// Funds a registered sub-account "deskA" from the MAIN account's spot wallet,
+// up to a 5000 USDT target. Empty fromSubAccount = main; toSubAccount picks the
+// sub-account. The main->sub path is gated by capTransferMain2Sub. side
+// "to-positive" only ever tops the sub-account up.
+//
+// Companion to docs/200-beyond-spot/020-funding-and-transfers.md. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capTransferMain2Sub": true }
+      }
+    }
+  },
+
+  "accountTypes": { "primary": { "spot": { "utilisation": "100%" } } },
+
+  // The reading names both the currency and the wallet it is about, as the transfer below does.
+  "metricsSimple": { "accountBalance": { "total": { "targetAsset": "USDT", "route": { "accType": "spot" } } } },
+
+  "actionsTransfer": {
+    "fundDeskA": {
+      "route":          { "vault": "primary" },
+      "from":           "spot", "fromSubAccount": "",       // main account
+      "to":             "spot", "toSubAccount":   "deskA",  // registered sub-account
+      "asset":          "USDT",
+      "target":         "5000",
+      "tolerance":      "100",
+      "stepStrategy":   "deltaToTarget",
+      "side":           "to-positive",
+      "rateFactor":     1.0                                 // how fast this may run, relative to the round
+    }
+  },
+
+  // accountType scope enters at the state named "default" (no stateBegin block).
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "states": {
+    "default": {
+      "check":     "accountBalance.total >= 0",
+      "onTrue":    "fundDeskA",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.05, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

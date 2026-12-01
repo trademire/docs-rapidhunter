@@ -1,0 +1,110 @@
+// *****************************************************************************
+// Beyond Spot — futures/perpetual position target
+// *****************************************************************************
+// Declares a 5x BTC perpetual LONG at ~80% notional and lets the strategy
+// converge the live position toward it. The position action self-gates on its
+// tolerance, so the state check is a metric readiness gate; the liquidation and
+// leverage guards ride on the ACTION's limits. A flat target would close it.
+//
+// Companion to docs/200-beyond-spot/040-futures-and-perpetuals.md. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  // Binance trades its USDT-margined perpetuals on its binance-futures-usdtm vault, under futures-usdtm
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance-futures-usdtm"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capFuturesUSDTM": true }
+      }
+    }
+  },
+
+  "accountTypes": { "primary": { "futures-usdtm": { "utilisation": "100%" } } },
+
+  "positions": {
+    "btcPerpLong": {
+      "route":          { "vault": "primary", "accType": "futures-usdtm" },
+      "contractSymbol": "BTCUSDT",
+      "target": {
+        "side":         "long",
+        "sizeStrategy": "fixedNotional",
+        "sizeValue":    "80%",
+        "leverage":     5,
+        "marginMode":   "cross",
+        "positionMode": "one-way"
+      },
+      "tolerance": { "size": "5%", "leverage": 0 }
+    }
+  },
+
+  "metricsSimple": {
+    // Position readings name the contract they are about. Left unnamed they would
+    // answer for whichever asset came first rather than the position being walked.
+    "position":    {
+      "size":             { "route": { "contractSymbol": "BTCUSDT" } },
+      "leverage":         { "route": { "contractSymbol": "BTCUSDT" } },
+      "liquidationPrice": { "route": { "contractSymbol": "BTCUSDT" } },
+      "markPrice":        { "route": { "contractSymbol": "BTCUSDT" } },
+      "isLong":           { "route": { "contractSymbol": "BTCUSDT" } },
+      "isFlat":           { "route": { "contractSymbol": "BTCUSDT" } }
+    },
+    "fundingRate": { "currentRate": true }
+  },
+
+  // Risk guards are METRIC conditions in the state check. The named limit helpers
+  // (liquidationDistance, leverageCap) are not worked out yet, so a guard written
+  // that way would never fire; these read the position directly and do.
+
+  "actionsPosition": {
+    "reconcileBtcPerp": {
+      "positions":  ["btcPerpLong"],
+      "rateFactor": 1.0
+    }
+  },
+
+  // contract scope enters at long/short/flat by live side (no stateBegin block);
+  // all three reconcile toward the declared target. position.markPrice is a readiness gate.
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "states": {
+    // Flat: nothing open to guard, so only wait for a price before opening.
+    "flat":  { "check": "position.markPrice > 0", "onTrue": "reconcileBtcPerp", "onFalse": "misc.skip", "onUnknown": "misc.skip" },
+
+    // Open: stand down if leverage has crept past 5x or the mark is within 20% of liquidation.
+    "long":  { "check": "position.leverage <= 5 && (position.markPrice - position.liquidationPrice) / position.markPrice > 0.20", "onTrue": "reconcileBtcPerp", "onFalse": "misc.skip", "onUnknown": "misc.skip" },
+    "short": { "check": "position.leverage <= 5 && (position.liquidationPrice - position.markPrice) / position.markPrice > 0.20", "onTrue": "reconcileBtcPerp", "onFalse": "misc.skip", "onUnknown": "misc.skip" }
+  },
+
+  "rateLimitations": { "sec": 0.1, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

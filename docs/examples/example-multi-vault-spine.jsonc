@@ -1,0 +1,122 @@
+// *****************************************************************************
+// Beyond Spot — multi-vault spine
+// *****************************************************************************
+// Declares TWO vaults (a CEX with spot + cross-margin, and a chain endpoint),
+// caps their utilisation, and runs a simple routed spot bid on the CEX.
+// The point is the SPINE: vaults, account types, routing, unified stateBegin.
+// Domain logic (margin, futures, chain) is added in later chapters.
+//
+// Companion to docs/200-beyond-spot/010-vaults-and-account-types.md.
+// Requires both vaults attached to the node; runs in fakeMode (no real orders).
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": false,
+  "fakeMode": true,
+
+  // -------------------------------------------------------------------------
+  // Vaults: alias -> attached vault, with required capabilities
+  // -------------------------------------------------------------------------
+  "vaults": {
+    "unique": true,                  // each alias resolves to a distinct attached vault
+    "aliases": {
+      "primary": {                   // a CEX account
+        "default": true,             // blocks with no route.vault use this one
+        "include": ["binance"],      // match an attached Binance vault ("*" would allow any)
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capMarginCross": true }
+      },
+      "eth": {                       // a blockchain endpoint
+        "default": false,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true }
+      }
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Account-type utilisation caps (declaration only; no allocation target)
+  // -------------------------------------------------------------------------
+  "accountTypes": {
+    "primary": {
+      "spot":         { "utilisation": "60%" },
+      "margin-cross": { "utilisation": "100%" }
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // A plain spot strategy, explicitly routed to primary/spot
+  // -------------------------------------------------------------------------
+  "fixed":   {
+    "enabled": true, "duplex": false, "assetsSpecific": ["BTC", "ETH"] },
+
+  "budget": { "portfolio": "100%", "dust": 1, "default": { "compete": 10, "max": 10, "tolerance": 0, "keep": 0 } },
+
+  "metricsSimple": { "marketSummary": { "bestBid": true } },
+
+  "limitsSimple": {
+    "atBestBid":    { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "buy" },
+    "fivePctBelow": { "refMetric": "marketSummary.bestBid", "percentageOffset": 5, "side": "buy" }
+  },
+
+  "ordersLimitSimple": {
+    "passiveBid": {
+      "route":  { "vault": "primary", "accType": "spot" },   // pin this distribution to primary/spot
+      "mode":   "soft",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price":  "0.5%",
+      "budget": "100%",
+      "side":   "buy"
+    }
+  },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsCompetition": {
+    "placePassiveBid": {
+      "route":              { "vault": "primary", "accType": "spot" },
+      "budgetFactor":       1.0,
+      "rateFactor":         1.0,
+      "limitsInner":        ["atBestBid"],
+      "limitsOuter":        ["fivePctBelow"],
+      "limitsSkippable":    [],
+      "orderStepPercentage": 0.1,
+      "orderCountPerPrice":  1,
+      "orderDistribution":  ["passiveBid"]
+    }
+  },
+
+  "states": {
+    "ready": { "check": "marketSummary.bestBid > 0", "onTrue": "placePassiveBid", "onFalse": "misc.skip", "onUnknown": "misc.skip" }
+  },
+
+  // Unified state entry (the legacy stateBeginBuy/Sell keys would also work)
+  "stateBegin": { "asset": { "buy": "ready", "sell": "ready" } },
+
+  "rateLimitations": { "sec": 0.1, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "competing" },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

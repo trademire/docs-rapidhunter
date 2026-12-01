@@ -1,0 +1,122 @@
+// *****************************************************************************
+// Spot Ötesi — çoklu vault omurgası
+// *****************************************************************************
+// İKİ vault tanımlar (spot + çapraz marjinli bir CEX ve bir zincir uç noktası),
+// kullanımlarını sınırlar ve CEX'te basit, yönlendirilmiş bir spot alış çalıştırır.
+// Asıl mesele OMURGADIR: vault'lar, hesap türleri, yönlendirme, birleşik stateBegin.
+// Alan mantığı (marjin, vadeli, zincir) sonraki bölümlerde eklenir.
+//
+// docs/200-beyond-spot/010-vaults-and-account-types.md ile eşleniktir.
+// Düğüme her iki vault'un da bağlı olmasını gerektirir; fakeMode'da çalışır (gerçek emir yok).
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": false,
+  "fakeMode": true,
+
+  // -------------------------------------------------------------------------
+  // Vault'lar: alias -> bağlı vault, gereken yeteneklerle
+  // -------------------------------------------------------------------------
+  "vaults": {
+    "unique": true,                  // her alias farklı bir bağlı vault'a çözülür
+    "aliases": {
+      "primary": {                   // bir CEX hesabı
+        "default": true,             // route.vault'u olmayan bloklar bunu kullanır
+        "include": ["binance"],      // bağlı bir Binance vault'una eşleş ("*" herhangi birine izin verirdi)
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capMarginCross": true }
+      },
+      "eth": {                       // bir blok zinciri uç noktası
+        "default": false,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true }
+      }
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Hesap türü kullanım üst sınırları (yalnızca tanım; tahsis hedefi yok)
+  // -------------------------------------------------------------------------
+  "accountTypes": {
+    "primary": {
+      "spot":         { "utilisation": "60%" },
+      "margin-cross": { "utilisation": "100%" }
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // primary/spot'a açıkça yönlendirilmiş, sade bir spot stratejisi
+  // -------------------------------------------------------------------------
+  "fixed":   {
+    "enabled": true, "duplex": false, "assetsSpecific": ["BTC", "ETH"] },
+
+  "budget": { "portfolio": "100%", "dust": 1, "default": { "compete": 10, "max": 10, "tolerance": 0, "keep": 0 } },
+
+  "metricsSimple": { "marketSummary": { "bestBid": true } },
+
+  "limitsSimple": {
+    "atBestBid":    { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "buy" },
+    "fivePctBelow": { "refMetric": "marketSummary.bestBid", "percentageOffset": 5, "side": "buy" }
+  },
+
+  "ordersLimitSimple": {
+    "passiveBid": {
+      "route":  { "vault": "primary", "accType": "spot" },   // bu dağılımı primary/spot'a sabitle
+      "mode":   "soft",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price":  "0.5%",
+      "budget": "100%",
+      "side":   "buy"
+    }
+  },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsCompetition": {
+    "placePassiveBid": {
+      "route":              { "vault": "primary", "accType": "spot" },
+      "budgetFactor":       1.0,
+      "rateFactor":         1.0,
+      "limitsInner":        ["atBestBid"],
+      "limitsOuter":        ["fivePctBelow"],
+      "limitsSkippable":    [],
+      "orderStepPercentage": 0.1,
+      "orderCountPerPrice":  1,
+      "orderDistribution":  ["passiveBid"]
+    }
+  },
+
+  "states": {
+    "ready": { "check": "marketSummary.bestBid > 0", "onTrue": "placePassiveBid", "onFalse": "misc.skip", "onUnknown": "misc.skip" }
+  },
+
+  // Birleşik durum girişi (eski stateBeginBuy/Sell anahtarları da işe yarardı)
+  "stateBegin": { "asset": { "buy": "ready", "sell": "ready" } },
+
+  "rateLimitations": { "sec": 0.1, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "competing" },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

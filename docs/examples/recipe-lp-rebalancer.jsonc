@@ -1,0 +1,99 @@
+// *****************************************************************************
+// Recipe: LP Rebalancer
+// *****************************************************************************
+// Maintains a Uniswap V3 USDC/ETH liquidity position at ~40% of portfolio with
+// a 5% range, re-ranging when price drifts 10% from the band centre. The
+// liquidity verb is target-shaped (idempotent), so the state check is a metric
+// gate that also defers work when gas is high.
+// Companion to docs/200-beyond-spot/090-recipes/050-lp-rebalancer.md.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainDexLiquidity": true, "capChainDexSwap": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": {
+        "eth":  { "assetId": "native",                                     "label": "Ether" },
+        "usdc": { "assetId": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "label": "USDC", "atAddresses": ["main"] }
+      }
+    }
+  },
+
+  "dexState": {
+    "eth": {
+      "pools": {
+        "uniUsdcEth": { "poolAddress": "0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8", "label": "uniV3 USDC/ETH 0.05%", "protocol": "uniswap-v3", "tokenA": "usdc", "tokenB": "eth" }
+      },
+      "lpPositions": {
+        "core": {
+          "pool": "uniUsdcEth",
+          "fromAddress": "main",
+          "target": { "liquidityStrategy": "fixedNotional", "liquidityValue": "40%", "rangeWidth": "5%", "rebalanceWhenDriftPct": 10 }
+        }
+      }
+    }
+  },
+
+  "metricsSimple": {
+    "dexLpPosition": { "valueInMain": true, "isInRange": true, "feesEarned": true },
+    "dexPool":       { "currentPriceTick": true },
+    "gasPrice":      { "current": true }
+  },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsDex": {
+    "syncLiquidity": { "verb": "liquidity", "route": { "vault": "eth" }, "lpPositions": ["core"] }
+  },
+
+  // pool scope enters at the state named "default" (no stateBegin block).
+  "states": {
+    "default": {
+      "check":     "gasPrice.current <= 40",   // metric gate; the liquidity verb self-gates on its target
+      "onTrue":    "syncLiquidity",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.02, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

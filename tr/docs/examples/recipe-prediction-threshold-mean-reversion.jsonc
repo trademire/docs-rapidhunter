@@ -1,0 +1,229 @@
+// Tarif: Tahmin Piyasaları — Eşik Ortalamaya Dönüş
+// *****************************************************************************
+// Yerel bir Polymarket vault'u üzerinden uzun vadeli bir Polymarket eşik
+// piyasasındaki ("BTC şu tarihte $X üzerinde") olasılık aşırı tepkilerini
+// söndürür. Keskin bir olasılık düşüşünün ardından alışın altına küçük ve pasif
+// bir alış merdiveni serer, ortalama girişe göre mütevazı bir toparlanmada çıkar
+// ve sert bir takvim son tarihinden önce tamamen geri çekilir; böylece
+// sonuçlanma hiçbir zaman açık bir pozisyonu yakalamaz.
+// docs/200-beyond-spot/090-recipes/070-prediction-threshold-mean-reversion.md ile eşleniktir.
+// *****************************************************************************
+{
+  // Sonuç payları USDC cinsinden kote edilir: her pay 0 ile 1 arasında işlem görür
+  // ve sonuç doğru çıkarsa tam olarak 1 USDC öder. Fiyat = olasılık.
+  "portfolioAsset": "USDC",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  // Platform mağazasından bağlanmış bir Polymarket tahmin vault'u
+  // (kimlik bilgileri: Wallet Private Key zorunlu; isteğe bağlı Funder Address,
+  // fonlarınızı tutan vekil cüzdan. Hesap türü funder'dan çıkar: kendi adına imzalayan
+  // bir cüzdan için boş, aksi halde e-posta girişi ya da tarayıcı cüzdanı).
+  "vaults": {
+    "aliases": {
+      "poly": {
+        "default": true,
+        "include": ["polymarket"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capPrediction": true }
+      }
+    }
+  },
+  "accountTypes": { "poly": { "spot": { "utilisation": "100%" } } },
+
+  // Varlığın KENDİSİ Yes sonuç token kimliğidir — platformun tahmin listesinden kopyalayın.
+  // Diğer yönü söndürmek için bunun yerine No token'ını yazın: p fiyatından No almak,
+  // 1 - p'den Yes short'lamakla aynı işlemdir. Aşağıdaki kimlik yer tutucudur.
+  "fixed": {
+    "enabled": true,
+    "assetsSpecific": [
+      "11000000000000000000000000000000000000000000000000000000000000000000000077"
+    ]
+  },
+
+  // Ortalamaya dönüş küçük boyutlanır ve sabırlı kalır
+  "budget": {
+    "portfolio": "25%",
+    "dust": 1,
+    "default": {
+      "compete": 50,
+      "max": 50,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  "metricsConstant": {
+    "dipPct": -8,             // aşırı tepki sayılan pencere düşüşü (fiyatın yüzdesi olarak)
+    "reboundPct": 4,          // ortalama girişimize göre %4 olasılık toparlanmasında çık
+    "probFloor": 0.15,        // olasılık bunun altında oturduğunda piyasayı yok say
+    "probCeil": 0.85,         // olasılık bunun üstünde oturduğunda piyasayı yok say
+    "exitBySecs": "2026-11-30T22:30:00"  // bu anda (UTC) kalıcı olarak geri çekil; Unix saniyesi olarak okunur
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true,
+      "lastPrice": { "approximate": true }
+    },
+    "balance": {
+      "avgBuyPrice": true,
+      "converted_total": true
+    },
+    "now": {
+      "totalSecs": true       // turun Unix saniyesi, exitBySecs ile karşılaştırılır
+    }
+  },
+
+  // İki saatlik bir olasılık penceresi: piyasa az önce sert bir aşağı boşluk mu yaptı?
+  "metricsTemporal": {
+    "probWindow": {
+      "use": "marketSummary.lastPrice",
+      "binSecs": 300,
+      "counts": 24,           // 24 bin x 5 dakika = 2 saatlik bağlam
+      "minimumBins": 6,
+      "calculate": {
+        "change": "change"    // pencere boyunca yüzde değişim
+      }
+    }
+  },
+
+  "limitsSimple": {
+    // İç alış sınırı zaten alışın %1 altında oturur — yapısı gereği pasif
+    "innerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 1, "side": "buy"  },
+    "outerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 6, "side": "buy"  },
+    "innerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" },
+    "outerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 4, "side": "sell" }
+  },
+
+  // İç alış sınırından uzaklaşarak yürüyen 3 basamaklı pasif bir merdiven;
+  // daha derin basamaklarda daha çok bütçe ile (distFunction "x")
+  "ordersLimitFunctional": {
+    "reversionLadder": {
+      "mode":   "soft",
+      "counts": 3,
+      "side":   "buy",
+      "budget": "100%",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "variable": "x",
+      "price":    { "gapFunction": "1.5 * x", "unit": "%" },
+      "budgetDistribution": {
+        "enabled":      true,
+        "normalize":    true,
+        "distFunction": "x",
+        "unit":         "%"
+      }
+    }
+  },
+
+  "ordersLimitSimple": {
+    // Çıkış: defterin tepesine yakın tek bir pasif satış emri — toparlanmalar mütevazıdır, sabırlı kalın
+    "exitAsk": {
+      "mode": "soft",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.1%",
+      "budget": "100%",
+      "side": "sell"
+    }
+  },
+
+  // Durumların bunları çağırabilmesi için tanımlandı: son tarih, bekleyen alışları
+  // cancel_all ile çeker ve skip her sessiz dalı kapsar
+  "actionsSimple": {
+    "ordersSideCurrent": { "cancel_all": true },
+    "misc": { "skip": true }
+  },
+
+  "actionsCompetition": {
+    "bidTheDip": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.3,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["reversionLadder"]
+    },
+    "exitRebound": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerSell"],
+      "limitsOuter": ["outerSell"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.3,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["exitAsk"]
+    }
+  },
+
+  "states": {
+    // *** Alış zinciri: son tarih -> olasılık bandı -> aşırı tepki ***
+    "buyDeadline": {
+      "check":     "now.totalSecs < exitBySecs",
+      "onTrue":    "buyBand",
+      "onFalse":   "ordersSideCurrent.cancel_all",
+      "onUnknown": "misc.skip"
+    },
+    "buyBand": {
+      "check":     "marketSummary.bestBid >= probFloor && marketSummary.bestAsk <= probCeil",
+      "onTrue":    "buyDip",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "buyDip": {
+      "check":     "probWindow.change <= dipPct",
+      "onTrue":    "bidTheDip",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+
+    // *** Satış zinciri: son tarih çıkışı zorlar, aksi hâlde toparlanmayı bekle ***
+    "sellDeadline": {
+      "check":     "now.totalSecs < exitBySecs",
+      "onTrue":    "sellRebound",
+      "onFalse":   "exitRebound",
+      "onUnknown": "misc.skip"
+    },
+    "sellRebound": {
+      "check":     "100 * (marketSummary.bestBid / balance.avgBuyPrice) - 100 >= reboundPct",
+      "onTrue":    "exitRebound",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "buyDeadline",
+  "stateBeginSell": "sellDeadline",
+
+  // Uzun vadeli piyasalar yavaş hareket eder — on saniyede bir fazlasıyla yeterli
+  "rateLimitations": {
+    "sec":  0.1,
+    "min":  "+",
+    "hour": "+",
+    "day":  "+"
+  },
+
+  // İnce defterler ara sıra mekân hatası fırlatır — soğur ve bir dakika içinde yeniden dene
+  "errorHandling": {
+    "enabled": true,
+    "roundPauseThreshold": "20%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": true,
+      "skipAndScheduleSecs": 60
+    }
+  },
+
+  "console": {
+    "level": "competing"
+  }
+
+}

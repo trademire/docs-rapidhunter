@@ -1,0 +1,231 @@
+// *****************************************************************************
+// Recipe: Prediction Markets — Threshold Mean Reversion
+// *****************************************************************************
+// Fades probability overreactions on a long-dated Polymarket threshold market
+// ("BTC above $X by date") via a native Polymarket vault. Lays a small passive
+// bid ladder below the bid after a sharp probability drop, exits at a modest
+// rebound over the average entry, and stands down entirely ahead of a hard
+// calendar deadline so resolution never catches a live position.
+// Companion to docs/200-beyond-spot/090-recipes/070-prediction-threshold-mean-reversion.md.
+// *****************************************************************************
+{
+  // Outcome shares are quoted in USDC: each share trades between 0 and 1 and
+  // pays out exactly 1 USDC if the outcome resolves true. Price = probability.
+  "portfolioAsset": "USDC",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  // A Polymarket prediction vault attached from the platform store
+  // (credentials: Wallet Private Key required; optional Funder Address, the
+  // proxy wallet holding your funds. The account type follows from the funder:
+  // none for a wallet that signs for itself, else email login or browser wallet).
+  "vaults": {
+    "aliases": {
+      "poly": {
+        "default": true,
+        "include": ["polymarket"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capPrediction": true }
+      }
+    }
+  },
+  "accountTypes": { "poly": { "spot": { "utilisation": "100%" } } },
+
+  // The asset IS the Yes outcome token id — copy it from the platform's predictions listing.
+  // To fade the other direction, list the No token instead: buying No at price
+  // p is the same trade as shorting Yes at 1 - p. Placeholder id below.
+  "fixed": {
+   
+    "enabled": true,
+    "assetsSpecific": [
+      "11000000000000000000000000000000000000000000000000000000000000000000000077"
+    ]
+  },
+
+  // Mean reversion sizes small and stays patient
+  "budget": {
+    "portfolio": "25%",
+    "dust": 1,
+    "default": {
+      "compete": 50,
+      "max": 50,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  "metricsConstant": {
+    "dipPct": -8,             // window drop (in percent of price) that counts as an overreaction
+    "reboundPct": 4,          // exit on a 4% probability rebound over our average entry
+    "probFloor": 0.15,        // ignore the market when probability sits below this
+    "probCeil": 0.85,         // ignore the market when probability sits above this
+    "exitBySecs": "2026-11-30T22:30:00"  // stand down for good at this moment (UTC), read as Unix seconds
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true,
+      "lastPrice": { "approximate": true }
+    },
+    "balance": {
+      "avgBuyPrice": true,
+      "converted_total": true
+    },
+    "now": {
+      "totalSecs": true       // Unix seconds of the round, compared against exitBySecs
+    }
+  },
+
+  // A two-hour probability window: did the market just gap down hard?
+  "metricsTemporal": {
+    "probWindow": {
+      "use": "marketSummary.lastPrice",
+      "binSecs": 300,
+      "counts": 24,           // 24 bins x 5 minutes = 2 hours of context
+      "minimumBins": 6,
+      "calculate": {
+        "change": "change"    // percent change across the window
+      }
+    }
+  },
+
+  "limitsSimple": {
+    // Inner buy boundary already sits 1% below the bid — passive by construction
+    "innerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 1, "side": "buy"  },
+    "outerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 6, "side": "buy"  },
+    "innerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" },
+    "outerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 4, "side": "sell" }
+  },
+
+  // A 3-rung passive ladder walking away from the inner buy boundary,
+  // with more budget on the deeper rungs (distFunction "x")
+  "ordersLimitFunctional": {
+    "reversionLadder": {
+      "mode":   "soft",
+      "counts": 3,
+      "side":   "buy",
+      "budget": "100%",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "variable": "x",
+      "price":    { "gapFunction": "1.5 * x", "unit": "%" },
+      "budgetDistribution": {
+        "enabled":      true,
+        "normalize":    true,
+        "distFunction": "x",
+        "unit":         "%"
+      }
+    }
+  },
+
+  "ordersLimitSimple": {
+    // Exit: one passive ask near the top of the book — rebounds are modest, stay patient
+    "exitAsk": {
+      "mode": "soft",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.1%",
+      "budget": "100%",
+      "side": "sell"
+    }
+  },
+
+  // Declared so the states can dispatch them: the deadline pulls resting
+  // bids via cancel_all, and skip covers every quiet branch
+  "actionsSimple": {
+    "ordersSideCurrent": { "cancel_all": true },
+    "misc": { "skip": true }
+  },
+
+  "actionsCompetition": {
+    "bidTheDip": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.3,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["reversionLadder"]
+    },
+    "exitRebound": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerSell"],
+      "limitsOuter": ["outerSell"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.3,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["exitAsk"]
+    }
+  },
+
+  "states": {
+    // *** Buy chain: deadline -> probability band -> overreaction ***
+    "buyDeadline": {
+      "check":     "now.totalSecs < exitBySecs",
+      "onTrue":    "buyBand",
+      "onFalse":   "ordersSideCurrent.cancel_all",
+      "onUnknown": "misc.skip"
+    },
+    "buyBand": {
+      "check":     "marketSummary.bestBid >= probFloor && marketSummary.bestAsk <= probCeil",
+      "onTrue":    "buyDip",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "buyDip": {
+      "check":     "probWindow.change <= dipPct",
+      "onTrue":    "bidTheDip",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+
+    // *** Sell chain: deadline forces the exit, otherwise wait for the rebound ***
+    "sellDeadline": {
+      "check":     "now.totalSecs < exitBySecs",
+      "onTrue":    "sellRebound",
+      "onFalse":   "exitRebound",
+      "onUnknown": "misc.skip"
+    },
+    "sellRebound": {
+      "check":     "100 * (marketSummary.bestBid / balance.avgBuyPrice) - 100 >= reboundPct",
+      "onTrue":    "exitRebound",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "buyDeadline",
+  "stateBeginSell": "sellDeadline",
+
+  // Long-dated markets move slowly — once per ten seconds is plenty
+  "rateLimitations": {
+    "sec":  0.1,
+    "min":  "+",
+    "hour": "+",
+    "day":  "+"
+  },
+
+  // Thin books throw occasional venue errors — absorb and retry in a minute
+  "errorHandling": {
+    "enabled": true,
+    "roundPauseThreshold": "20%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": true,
+      "skipAndScheduleSecs": 60
+    }
+  },
+
+  "console": {
+   
+    "level": "competing"
+  }
+
+}

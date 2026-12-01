@@ -1,0 +1,248 @@
+// *****************************************************************************
+// Recipe: Prediction Markets — Hourly Up-Down Momentum
+// *****************************************************************************
+// Rides probability drift on an hourly BTC up-down prediction market via a
+// native Limitless vault. Joins the leading side in the final stretch of the
+// hour — only above an entry probability and only while the probability is
+// still climbing — then exits on a rebound target, a momentum stop, or the
+// pre-close stand-down. Strict per-market budget; one contract per session.
+// Companion to docs/200-beyond-spot/090-recipes/060-prediction-hourly-updown-momentum.md.
+// *****************************************************************************
+{
+  // Outcome shares are quoted in USDC: each share trades between 0 and 1 and
+  // pays out exactly 1 USDC if the outcome resolves true. Price = probability.
+  "portfolioAsset": "USDC",
+  "useBuySide": true,
+  "useSellSide": true,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  // A Limitless prediction vault attached from the platform store (credentials:
+  // Personal API Key and Wallet Private Key, both required; the optional Base
+  // RPC Link is needed only to claim winnings and allow trading from the vault).
+  // For the Kalshi variant, switch include to ["kalshi"] and portfolioAsset to "USD".
+  "vaults": {
+    "aliases": {
+      "predict": {
+        "default": true,
+        "include": ["limitless"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capPrediction": true }
+      }
+    }
+  },
+  "accountTypes": { "predict": { "spot": { "utilisation": "100%" } } },
+
+  // The asset IS the outcome token id — copy it from the platform's predictions listing.
+  // Each hourly contract has its own token id, so re-point this (or feed a new
+  // profile) every hour you trade, or name the series in "series" in place of
+  // the id, e.g. "series": { "market": { "series": "btc-hourly-price" } }, and the
+  // strategy moves to the next contract by itself. The placeholder below is not a real market.
+  "fixed": {
+   
+    "enabled": true,
+    "assetsSpecific": [
+      "70000000000000000000000000000000000000000000000000000000000000000000000001"
+    ]
+  },
+
+  // Hard caps: one short-lived binary contract deserves pocket money, not size.
+  "budget": {
+    "portfolio": "10%",
+    "dust": 1,
+    "default": {
+      "compete": 25,
+      "max": 25,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  // All thresholds in one place. Prices are probabilities (0..1), the
+  // percentage constants act on relative price moves, minutes on wall clock.
+  "metricsConstant": {
+    "entryProb": 0.62,        // join only when the leading side bids at or above this probability
+    "stopProb": 0.55,         // momentum failed — exit if the bid sinks back to this
+    "takeProfitPct": 6,       // exit on a 6% probability gain over our average entry
+    "windowStartMin": 35,     // no entries before minute 35 of the hour
+    "standDownMin": 54        // from minute 54: no entries, cancel bids, clear out
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true,
+      "lastPrice": { "approximate": true }
+    },
+    "balance": {
+      "avgBuyPrice": true,
+      "converted_total": true
+    },
+    "now": {
+      "minutes": true         // minute of the hour drives the entry window and stand-down
+    }
+  },
+
+  // A short probability window: is the leading side still drifting up?
+  "metricsTemporal": {
+    "probWindow": {
+      "use": "marketSummary.lastPrice",
+      "binSecs": 30,
+      "counts": 10,           // 10 bins x 30s = 5 minutes of drift context
+      "minimumBins": 4,
+      "calculate": {
+        "change": "change"    // percent change across the window
+      }
+    }
+  },
+
+  "limitsSimple": {
+    "innerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "buy"  },
+    "outerBuy":  { "refMetric": "marketSummary.bestBid", "percentageOffset": 3, "side": "buy"  },
+    "innerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" },
+    "outerSell": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 5, "side": "sell" },
+    "rushSellInner": { "refMetric": "marketSummary.bestBid", "percentageOffset": 0, "side": "sell" },
+    "rushSellOuter": { "refMetric": "marketSummary.bestAsk", "percentageOffset": 0, "side": "sell" }
+  },
+
+  "ordersLimitSimple": {
+    // Entry: one aggressive bid at the top of the book (hard = beat others by a tick)
+    "joinBid": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.1%",
+      "budget": "100%",
+      "side": "buy"
+    },
+    // Take-profit: one aggressive ask, as the gain can wait for a buyer
+    "exitAsk": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.1%",
+      "budget": "100%",
+      "side": "sell"
+    },
+    // Forced exit and stop: priced at the best bid as computed, so it takes the bids waiting there
+    "rushExit": {
+      "mode": "direct",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0%",
+      "budget": "100%",
+      "side": "sell"
+    }
+  },
+
+  // Declared so the states can dispatch them: the stand-down pulls resting
+  // bids via cancel_all, and skip covers every quiet branch
+  "actionsSimple": {
+    "ordersSideCurrent": { "cancel_all": true },
+    "misc": { "skip": true }
+  },
+
+  "actionsCompetition": {
+    "joinLeader": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.2,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["joinBid"]
+    },
+    "exitShares": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerSell"],
+      "limitsOuter": ["outerSell"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.2,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["exitAsk"]
+    },
+    "exitAtBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["rushSellInner"],
+      "limitsOuter": ["rushSellOuter"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.2,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["rushExit"]
+    }
+  },
+
+  "states": {
+    // *** Buy chain: time window -> probability threshold -> drift ***
+    "buyWindow": {
+      "check":     "now.minutes >= windowStartMin && now.minutes < standDownMin",
+      "onTrue":    "buyThreshold",
+      "onFalse":   "ordersSideCurrent.cancel_all",
+      "onUnknown": "misc.skip"
+    },
+    "buyThreshold": {
+      "check":     "marketSummary.bestBid >= entryProb",
+      "onTrue":    "buyDrift",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "buyDrift": {
+      "check":     "probWindow.change > 0",
+      "onTrue":    "joinLeader",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+
+    // *** Sell chain: forced exit -> momentum stop -> take profit ***
+    "sellForcedExit": {
+      "check":     "now.minutes >= standDownMin",
+      "onTrue":    "exitAtBid",
+      "onFalse":   "sellStop",
+      "onUnknown": "misc.skip"
+    },
+    "sellStop": {
+      "check":     "marketSummary.bestBid <= stopProb",
+      "onTrue":    "exitAtBid",
+      "onFalse":   "sellTakeProfit",
+      "onUnknown": "misc.skip"
+    },
+    "sellTakeProfit": {
+      "check":     "100 * (marketSummary.bestBid / balance.avgBuyPrice) - 100 >= takeProfitPct",
+      "onTrue":    "exitShares",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "buyWindow",
+  "stateBeginSell": "sellForcedExit",
+
+  // Fast enough to follow a one-hour contract, slow enough not to spam the venue
+  "rateLimitations": {
+    "sec":  1,
+    "min":  "+",
+    "hour": "+",
+    "day":  "+"
+  },
+
+  // Hourly books get jumpy near the close — absorb venue errors, retry shortly
+  "errorHandling": {
+    "enabled": true,
+    "roundPauseThreshold": "30%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": true,
+      "skipAndScheduleSecs": 15
+    }
+  },
+
+  "console": {
+   
+    "level": "competing"
+  }
+
+}

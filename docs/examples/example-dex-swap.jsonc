@@ -1,0 +1,98 @@
+// *****************************************************************************
+// Beyond Spot — DEX swap (gated, event-shaped)
+// *****************************************************************************
+// Swaps a fixed 500 USDC into ETH on a Uniswap V3 pool, but only when gas is
+// cheap. swapImmediate is event-shaped, so the gas check (a METRIC condition)
+// is its guard; slippageBps protects the fill price at execution.
+//
+// Companion to docs/200-beyond-spot/070-dex-swaps-and-liquidity.md. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainDexSwap": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": {
+        "eth":  { "assetId": "native",                                     "label": "Ether" },
+        "usdc": { "assetId": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "label": "USDC", "atAddresses": ["main"] }
+      }
+    }
+  },
+
+  "dexState": {
+    "eth": {
+      "pools": {
+        "uniUsdcEth": { "poolAddress": "0x8ad599c3A0ff1De082011EFDDc58f1908eb6e6D8", "label": "uniV3 USDC/ETH 0.05%", "protocol": "uniswap-v3", "tokenA": "usdc", "tokenB": "eth" }
+      }
+    }
+  },
+
+  "metricsSimple": {
+    "gasPrice": { "current": true },
+    "dexPool":  { "priceTokenAPerB": true },
+    "dexQuote": { "expectedOut": true, "priceImpactBps": true }
+  },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsDex": {
+    "swapUsdcToEth": {
+      "verb":              "swapImmediate",
+      "route":             { "vault": "eth" },
+      "fromAddress":       "main",
+      "dexIdentifier":     "uniswap-v3",
+      "fromTokenContract": "usdc",
+      "toTokenContract":   "eth",
+      "amountStrategy":    "fixedQuantity",
+      "amountValue":       500,
+      "slippageBps":       30,
+      "deadlineSecs":      60
+    }
+  },
+
+  // pool scope enters at the state named "default" (no stateBegin block).
+  "states": {
+    "default": { "check": "gasPrice.current <= 40", "onTrue": "swapUsdcToEth", "onFalse": "misc.skip", "onUnknown": "misc.skip" }
+  },
+
+  "rateLimitations": { "sec": 0.02, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

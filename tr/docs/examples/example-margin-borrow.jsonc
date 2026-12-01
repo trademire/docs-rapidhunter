@@ -1,0 +1,103 @@
+// *****************************************************************************
+// Spot Ötesi — çapraz marjin borçlanma hedefi
+// *****************************************************************************
+// Borçlanılan USDT bakiyesini çapraz marjin öz sermayesinin ~%20'sinde (en
+// fazla %50) tutar, gerektikçe borçlanarak veya geri ödeyerek. Borçlanma
+// aksiyonu kendi hedefine göre kendini kapılar, dolayısıyla durum kontrolü
+// yalnızca bir metrik hazır-olma geçididir; marjin-sağlığı tabanı AKSİYONUN
+// limitlerine biner ve sağlık inceyken borçlanmayı duraklatır.
+//
+// docs/200-beyond-spot/030-margin-trading.md ile eşleniktir. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": false,          // burada varlık kapsamında işlem yapılmaz; borçlanma kendi kapsamıdır
+  "useSellSide": false,
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capMarginCross": true }
+      }
+    }
+  },
+
+  "accountTypes": {
+    "primary": {
+      "spot":         { "utilisation": "100%" },
+      "margin-cross": { "utilisation": "100%" }
+    }
+  },
+
+  "fixed":   {
+    "enabled": true, "duplex": false, "assetsSpecific": ["BTC"] },
+  "budget":  { "portfolio": "50%", "dust": 1, "default": { "compete": 10, "max": 10, "tolerance": 0, "keep": 0 } },
+
+  // Borçlanılan-miktar hedefi (yakınsadığımız kaynak).
+  "borrowed": {
+    "usdtCrossBorrow": {
+      "route":             { "vault": "primary", "accType": "margin-cross" },
+      "asset":             "USDT",
+      "isolatedTradePair": null,
+      "target":            { "amountStrategy": "fixedNotional", "amountValue": "20%", "maxAmount": "50%" },
+      "tolerance":         "2%"
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": { "bestBid": true },
+    // Marjin sağlığı para birimi başına okunur, bu yüzden okuma hangisini kastettiğini adlandırır.
+    // Adlandırılmazsa ilk gelen varlık için yanıt verirdi, bunun için değil.
+    "marginHealth":  { "marginLevel": { "targetAsset": "USDT" }, "freeMargin": { "targetAsset": "USDT" } },
+    "borrowed":      { "amount": true, "currentRate": true }
+  },
+
+  // Marjin sağlığı koruması, aşağıdaki durum kontrolünde bir METRİK koşuludur.
+  // marginHealthFloor limit yardımcısı henüz işlenmedi ve hiç devreye girmezdi.
+
+  "actionsBorrow": {
+    "reconcileUsdtBorrow": {
+      "borrowed":   ["usdtCrossBorrow"],
+      "rateFactor": 1.0
+    }
+  },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  // Borçlanma, "default" adlı bir durumdan giren trade-pair kapsamı tarafından
+  // yürütülür - yalnızca varlık kapsamını ayarlayan stateBegin'den değil.
+  "states": {
+    "default": {
+      "check":     "marginHealth.marginLevel > 1.5",  // marjin seviyesi 1.5'in altına inince geri çekil
+      "onTrue":    "reconcileUsdtBorrow",           // actionsBorrow girdisi, adıyla
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.05, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

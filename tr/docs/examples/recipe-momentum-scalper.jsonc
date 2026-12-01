@@ -1,0 +1,136 @@
+// *****************************************************************************
+// Tarif: Momentum Scalper
+// *****************************************************************************
+// En iyi alışın hemen altında 5 derinlikli alım emri merdiveni, hard modda,
+// hızlı döngülerde, likiditeye göre dinamik varlık seçimi.
+// docs/015-recipes/020-momentum-scalper.md ile eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": false,
+  "fakeMode": true,
+  "insistBuySideIfHold": false,
+  "radarHours": 0,
+
+  "forbidden": {
+   
+    "newListingDays": 7,
+    "assetsPostfix": {
+      "3L": "both", "3S": "both", "4L": "both", "4S": "both"
+    }
+  },
+  "fixed": {
+    "duplex": false,
+    "assetsSpecific": [],
+    "enabled": false },
+  "dynamic": {
+    "enabled":   true,
+    "duplex":    true,
+    "priceMin":  1e-6,
+    "priceMax":  100,
+    "volumeMin": 100000,
+    "volumeMax": "+",
+    "spreadMin": 0.05,
+    "spreadMax": 2.0,
+    "maxAssets": 10
+  },
+
+  "budget": {
+    "portfolio": "50%",
+    "dust": 1,
+    "default": {
+      "compete": 20,
+      "max": 20,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true
+    }
+  },
+
+  "limitsSimple": {
+    "innerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 0,   "side": "buy" },
+    "outerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 1.0, "side": "buy" }
+  },
+
+  "ordersLimitFunctional": {
+    "ladder": {
+      "mode":   "hard",
+      "counts": 5,
+      "side":   "buy",
+      "budget": "100%",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "variable": "x",
+      "price":    { "gapFunction": "0.1 * x", "unit": "%" },
+      "budgetDistribution": {
+        "enabled":      true,
+        "normalize":    true,
+        "distFunction": "1.0 + 0.0 * x",
+        "unit":         "%"
+      }
+    }
+  },
+
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsCompetition": {
+    "scalp": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.05,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["ladder"]
+    }
+  },
+
+  "states": {
+    "ready": {
+      "check":     "marketSummary.bestBid > 0",
+      "onTrue":    "scalp",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy":  "ready",
+  "stateBeginSell": "ready",
+
+  // Hedef hızlar — gerçek hız Vault tarafından uygulanan borsanın kendi hız
+  // sınırlarıyla da sınırlıdır. Aşağıdaki errorHandling, sınır aşıldığında
+  // ortaya çıkan hataları emer.
+  "rateLimitations": {
+    "sec":  2,
+    "min":  30,
+    "hour": "+",
+    "day":  "+"
+  },
+
+  "errorHandling": {
+    "enabled": true,
+    "roundPauseThreshold": "30%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": true,
+      "skipAndScheduleSecs": 30
+    }
+  },
+
+  "console": {
+   
+    "level": "competing"
+  }
+
+}

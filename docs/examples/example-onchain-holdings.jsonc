@@ -1,0 +1,88 @@
+// *****************************************************************************
+// Beyond Spot — on-chain holdings + gated treasury sweep
+// *****************************************************************************
+// Tracks a wallet's USDC holding and sweeps a fixed amount to a treasury
+// address only when (a) gas is cheap and (b) the wallet holds enough to bother.
+// transferImmediate is event-shaped, so the two state checks - both METRIC
+// conditions - are its guard.
+//
+// Companion to docs/200-beyond-spot/050-blockchain-wallets.md. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "eth": {
+        "default": true,
+        "include": ["ethereum"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainTokenTransfer": true, "capTransferExternal": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "eth": {
+      "addresses":     { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": { "usdc": { "assetId": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "label": "USDC", "atAddresses": ["main"] } },
+      "holdings": {
+        "main": { "usdc": { "target": { "amountStrategy": "fixedQuantity", "amountValue": 100 }, "tolerance": 10 } }
+      }
+    }
+  },
+
+  "metricsSimple": {
+    "chainHoldings": { "amountHuman": true, "valueInMain": true },   // scope = holding
+    "gasPrice":      { "current": true }                              // chain-wide
+  },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsChain": {
+    "sweepUsdc": {
+      "verb":           "transferImmediate",
+      "route":          { "vault": "eth" },
+      "fromAddress":    "main",
+      "toAddress":      "0xTREA5000000000000000000000000000000000099",  // external treasury
+      "asset":          "usdc",
+      "amountStrategy": "fixedQuantity",
+      "amountValue":    500
+    }
+  },
+
+  // holding scope enters at the state named "default" (no stateBegin block).
+  "states": {
+    "default":     { "check": "gasPrice.current <= 40",         "onTrue": "checkAmount", "onFalse": "misc.skip", "onUnknown": "misc.skip" },
+    "checkAmount": { "check": "chainHoldings.amountHuman > 600", "onTrue": "sweepUsdc",   "onFalse": "misc.skip", "onUnknown": "misc.skip" }
+  },
+
+  "rateLimitations": { "sec": 0.02, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

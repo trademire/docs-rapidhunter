@@ -1,0 +1,135 @@
+// *****************************************************************************
+// Platform göstergeleri ve makro endeksler
+// *****************************************************************************
+// Yalnızca platformun kendi göstergeleri varlığın düştüğünde ve daha geniş piyasanın
+// dağılmadığında hemfikir olduğunda alır. Burada hiçbir şey yerel olarak hesaplanmaz:
+// göstergeler platformun fiyat geçmişi üzerinde hesaplanmış olarak gelir.
+//
+// docs/040-metrics/025-platform-metrics.md dosyasının "Teknik göstergeler" ve
+// "Makro endeksler" bölümleriyle eşleniktir.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": true,
+  "useSellSide": false,
+  "fakeMode": true,
+
+  "fixed": {
+    "enabled": true,
+    "assetsSpecific": ["BTC", "ETH", "SOL"]
+  },
+
+  "metricsConstant": {
+    "fallenBelow": -3.0,         // Yalnızca gün en az bu kadar düştüğünde al, yüzde olarak
+    "trendConfirm": 0,           // Ve haftalık trend aşağıyı göstermiyorsa
+    "bandBreach": 0,             // Ve fiyat günün alt bandının dışına düşmüşse
+    "indexFloor": -3,            // Piyasa endeksi bir günde bundan fazla düştüğünde harekete geçmeyi reddet, yüzde olarak
+    "minConstituents": 10,       // Endeks anlam ifade edecek kadar varlıktan kurulmuş olmalı
+    "minVenues": 5               // Ve göstergelerin arkasındaki fiyat yeterli borsadan gelmeli
+  },
+
+  "metricsPlatform": {
+    // *** Göstergeler - her biri zaten bir sayı, dolayısıyla indirgeme yok ***
+    "dayMove": {
+      "use": "markets.marketIndicators.changePct25_val", // Sabit bir geriye bakış üzerinde hesaplanmış değişim
+      "override": { "interval": "1h" }                   // Yirmi beş saatlik mum, yani yaklaşık bir gün
+    },
+    "dayLowBand": {                                      // Yukarıdakiyle aynı yanıt, dolayısıyla ek istek yok
+      "use": "markets.marketIndicators.bollinger2sd_lower",
+      "override": { "interval": "1h" }
+    },
+    "venueBreadth": {                        // Arkasındaki fiyatın kaç borsadan geldiği
+      "use": "markets.ticker.nrOfExchanges"
+    },
+    "emaSlow": {                                         // Daha yavaş bir ölçüm, dolayısıyla ikinci bir tanım
+      "use": "markets.marketIndicators.ema21_val",
+      "override": { "interval": "4h" }                   // Yirmi bir adet dört saatlik mum, yani yaklaşık üç gün
+    },
+
+    // *** Bir makro endeks - zaten bir sayı, dolayısıyla indirgemeye gerek yok ***
+    "indexMove": {                        // Endeksin bir günde ne kadar hareket ettiği, oluşturulmuş bir endeks için yüzde olarak
+      "use": "macro.macroIndexGet.change24h",
+      "override": { "indexKey": "crypto20" }
+    },
+    "indexWidth": {                       // Kaç varlıktan oluştuğu
+      "use": "macro.macroIndexGet.nrOfConstituents",
+      "override": { "indexKey": "crypto20" }
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true
+    }
+  },
+
+  "metricsFunctional": {
+    // Daha yavaş ortalamasının üstünde olmak, düşmeyen bir trenddir
+    "trendGap": "100.0 * (marketSummary.bestBid / emaSlow) - 100.0",
+
+    // Günün alt bandının altında, yüzde olarak; negatif olması bandın dışında demektir
+    "bandGap": "100.0 * (marketSummary.bestBid / dayLowBand) - 100.0"
+  },
+
+  "limitsSimple": {
+    "innerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 0,   "side": "buy" },
+    "outerBuy": { "refMetric": "marketSummary.bestBid", "percentageOffset": 0.5, "side": "buy" }
+  },
+
+  "ordersLimitSimple": {
+    "oversoldBuy": {
+      "mode": "hard",
+      "limits": { "inherit": true, "innerExtra": [], "outerExtra": [], "skippable": [] },
+      "price": "0.05%",
+      "budget": "100%",
+      "side": "buy"
+    }
+  },
+
+  "actionsSimple": {
+    "misc": {
+      "skip": true
+    }
+  },
+
+  "actionsCompetition": {
+    "oversoldBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["innerBuy"],
+      "limitsOuter": ["outerBuy"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.05,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["oversoldBuy"]
+    }
+  },
+
+  "states": {
+    // Endeks kapısı önce gelir: zayıf ya da az varlıktan kurulmuş bir piyasa bizi kenara çeker
+    "gateMarket": {
+      "check":     "indexMove >= indexFloor && indexWidth >= minConstituents",
+      "onTrue":    "gateBreadth",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    // Sonra göstergelerin arkasındaki fiyatın yeterli borsadan geldiğinde ısrar et
+    "gateBreadth": {
+      "check":     "venueBreadth >= minVenues",
+      "onTrue":    "checkOversold",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "checkOversold": {
+      "check":     "dayMove <= fallenBelow && bandGap <= bandBreach && trendGap >= trendConfirm",
+      "onTrue":    "oversoldBid",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy": "gateMarket",
+
+  "console": {
+    "level": "competing"
+  }
+}

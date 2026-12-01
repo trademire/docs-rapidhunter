@@ -1,0 +1,162 @@
+// *****************************************************************************
+// Rapid Hunter — ilk profil
+// *****************************************************************************
+// BTC ve ETH üzerinde pasif teklif veren. En iyi alışın %0.5 altında oturur,
+// asla makası geçmez, asla satmaz. fakeMode'da çalışır, hiçbir şey borsaya
+// ulaşmaz.
+//
+// docs/012-getting-started.md ile eşleniktir. O rehberi yan yana okuyun.
+// *****************************************************************************
+{
+  // -------------------------------------------------------------------------
+  // Profil temelleri
+  // -------------------------------------------------------------------------
+  "portfolioAsset": "USDT",       // muhasebe USDT'de; varsayılan market X/USDT
+  "useBuySide": true,             // alımlara hareket et
+  "useSellSide": false,           // satışlara hareket etme
+  "fakeMode": true,               // kuru çalıştırma; 24 saat sonra durur (fakeModeHours)
+  "insistBuySideIfHold": false,   // yalnızca filtrelerimizden geçen varlıkları al
+  "radarHours": 0,                // geride zamansal takip kalmasın
+
+  // -------------------------------------------------------------------------
+  // Varlıklar
+  // -------------------------------------------------------------------------
+  "fixed": {
+   
+    "enabled": true,
+    "duplex": false,
+    "assetsSpecific": ["BTC", "ETH"]
+  },
+
+  // -------------------------------------------------------------------------
+  // Bütçe
+  // -------------------------------------------------------------------------
+  "budget": {
+    "portfolio": "100%",
+    "dust": 1,
+    "default": {
+      "compete": 10,
+      "max": 10,
+      "tolerance": 0,
+      "keep": 0
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Metrikler
+  // -------------------------------------------------------------------------
+  "metricsConstant": {
+    "passiveBidPct": 0.5          // aşağıdaki durum kontrolünde de kullanılır
+  },
+  "metricsSimple": {
+    "marketSummary": {
+      "bestBid": true,
+      "bestAsk": true
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Limitler
+  // -------------------------------------------------------------------------
+  "limitsSimple": {
+    "atBestBid": {
+      "refMetric": "marketSummary.bestBid",
+      "percentageOffset": 0,
+      "side": "buy"
+    },
+    "fivePctBelow": {
+      "refMetric": "marketSummary.bestBid",
+      "percentageOffset": 5,
+      "side": "buy"
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Emir dağılımı
+  // -------------------------------------------------------------------------
+  "ordersLimitSimple": {
+    "passiveBid": {
+      "mode": "soft",
+      "limits": {
+        "inherit": true,
+        "innerExtra": [],
+        "outerExtra": [],
+        "skippable": []
+      },
+      "price": "0.5%",
+      "budget": "100%",
+      "side": "buy"
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Kapışma aksiyonu
+  // -------------------------------------------------------------------------
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "actionsCompetition": {
+    "placePassiveBid": {
+      "budgetFactor": 1.0,
+      "rateFactor": 1.0,
+      "limitsInner": ["atBestBid"],
+      "limitsOuter": ["fivePctBelow"],
+      "limitsSkippable": [],
+      "orderStepPercentage": 0.1,
+      "orderCountPerPrice": 1,
+      "orderDistribution": ["passiveBid"]
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Durumlar
+  // -------------------------------------------------------------------------
+  "states": {
+    "checkSpread": {
+      "check": "100 * (marketSummary.bestAsk - marketSummary.bestBid) / marketSummary.bestBid <= passiveBidPct",
+      "onTrue":    "tryPlace",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    },
+    "tryPlace": {
+      "check": "marketSummary.bestBid > 0",
+      "onTrue":    "placePassiveBid",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+  "stateBeginBuy": "checkSpread",
+  "stateBeginSell": "checkSpread",
+
+  // -------------------------------------------------------------------------
+  // Hız sınırları
+  // -------------------------------------------------------------------------
+  "rateLimitations": {
+    "sec": 0.1,
+    "min": "+",
+    "hour": "+",
+    "day": "+"
+  },
+
+  // -------------------------------------------------------------------------
+  // Konsol
+  // -------------------------------------------------------------------------
+  "console": {
+   
+    "level": "competing"
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

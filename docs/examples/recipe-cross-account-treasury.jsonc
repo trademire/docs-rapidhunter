@@ -1,0 +1,89 @@
+// *****************************************************************************
+// Recipe: Cross-Account Treasury
+// *****************************************************************************
+// Keeps the spot trading wallet at a ~5000 USDT working balance, sourced from
+// (and swept back to) the funding wallet. side "either" lets the one transfer
+// top spot up when it is low and return the surplus when it is high. The
+// transfer self-gates within tolerance, so the state check is a metric gate.
+// Add more buckets by adding more transfer actions (one per destination).
+// Companion to docs/200-beyond-spot/090-recipes/010-cross-account-treasury.md.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capTransferMain2Main": true }
+      }
+    }
+  },
+
+  "accountTypes": {
+    "primary": {
+      "funding": {},
+      "spot":    { "utilisation": "100%" }
+    }
+  },
+
+  // The reading names both the currency and the wallet it is about, as the transfer below does.
+  "metricsSimple": { "accountBalance": { "total": { "targetAsset": "USDT", "route": { "accType": "spot" } } } },
+
+  "actionsTransfer": {
+    "keepSpotAt": {
+      "route":        { "vault": "primary" },
+      "from":         "funding",
+      "to":           "spot",
+      "asset":        "USDT",
+      "target":       "5000",
+      "tolerance":    "100",
+      "stepStrategy": "deltaToTarget",
+      "side":         "either",     // top up when low, return surplus when high
+      "rateFactor":   1.0
+    }
+  },
+
+  // accountType scope enters at the state named "default" (no stateBegin block).
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "states": {
+    "default": {
+      "check":     "accountBalance.total >= 0",   // metric gate; the transfer self-gates on its target band
+      "onTrue":    "keepSpotAt",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.05, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

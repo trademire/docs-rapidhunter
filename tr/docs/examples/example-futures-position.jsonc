@@ -1,0 +1,111 @@
+// *****************************************************************************
+// Spot Ötesi — vadeli/perpetual pozisyon hedefi
+// *****************************************************************************
+// ~%80 nominal değerde 5x BTC perpetual LONG tanımlar ve stratejinin canlı
+// pozisyonu ona doğru yakınsamasını sağlar. Pozisyon aksiyonu kendi toleransına
+// göre kendini kapılar, dolayısıyla durum kontrolü bir metrik hazır-olma
+// geçididir; likidasyon ve kaldıraç korumaları AKSİYONUN limitlerine biner.
+// flat bir hedef onu kapatırdı.
+//
+// docs/200-beyond-spot/040-futures-and-perpetuals.md ile eşleniktir. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  // Binance, USDT teminatlı perpetual'larını futures-usdtm altında binance-futures-usdtm vault'unda işler
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance-futures-usdtm"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capFuturesUSDTM": true }
+      }
+    }
+  },
+
+  "accountTypes": { "primary": { "futures-usdtm": { "utilisation": "100%" } } },
+
+  "positions": {
+    "btcPerpLong": {
+      "route":          { "vault": "primary", "accType": "futures-usdtm" },
+      "contractSymbol": "BTCUSDT",
+      "target": {
+        "side":         "long",
+        "sizeStrategy": "fixedNotional",
+        "sizeValue":    "80%",
+        "leverage":     5,
+        "marginMode":   "cross",
+        "positionMode": "one-way"
+      },
+      "tolerance": { "size": "5%", "leverage": 0 }
+    }
+  },
+
+  "metricsSimple": {
+    // Pozisyon okumaları ait oldukları kontratı adlandırır. Adlandırılmazsa
+    // yürütülen pozisyon yerine ilk gelen varlık için yanıt verirlerdi.
+    "position":    {
+      "size":             { "route": { "contractSymbol": "BTCUSDT" } },
+      "leverage":         { "route": { "contractSymbol": "BTCUSDT" } },
+      "liquidationPrice": { "route": { "contractSymbol": "BTCUSDT" } },
+      "markPrice":        { "route": { "contractSymbol": "BTCUSDT" } },
+      "isLong":           { "route": { "contractSymbol": "BTCUSDT" } },
+      "isFlat":           { "route": { "contractSymbol": "BTCUSDT" } }
+    },
+    "fundingRate": { "currentRate": true }
+  },
+
+  // Risk korumaları, durum kontrolündeki METRİK koşullarıdır. Adı geçen limit
+  // yardımcıları (liquidationDistance, leverageCap) henüz işlenmedi; o yolla
+  // yazılan bir koruma hiç devreye girmezdi. Bunlar pozisyonu doğrudan okur ve devreye girer.
+
+  "actionsPosition": {
+    "reconcileBtcPerp": {
+      "positions":  ["btcPerpLong"],
+      "rateFactor": 1.0
+    }
+  },
+
+  // contract kapsamı, canlı yöne göre long/short/flat durumundan girer (stateBegin bloğu yok);
+  // üçü de bildirilen hedefe doğru uzlaşır. position.markPrice bir hazırlık kapısıdır.
+  "actionsSimple": {          // Bir durumun yönlendirebilmesi için basit aksiyonlar önce tanımlanmalıdır
+    "misc": {
+      "skip": true            // Bu turda varlığa dokunma
+    }
+  },
+
+  "states": {
+    // Flat: korunacak açık bir şey yok, bu yüzden açmadan önce yalnızca bir fiyat bekle.
+    "flat":  { "check": "position.markPrice > 0", "onTrue": "reconcileBtcPerp", "onFalse": "misc.skip", "onUnknown": "misc.skip" },
+
+    // Açık: kaldıraç 5x'i aşmışsa ya da mark fiyatı likidasyona %20 yaklaşmışsa geri çekil.
+    "long":  { "check": "position.leverage <= 5 && (position.markPrice - position.liquidationPrice) / position.markPrice > 0.20", "onTrue": "reconcileBtcPerp", "onFalse": "misc.skip", "onUnknown": "misc.skip" },
+    "short": { "check": "position.leverage <= 5 && (position.liquidationPrice - position.markPrice) / position.markPrice > 0.20", "onTrue": "reconcileBtcPerp", "onFalse": "misc.skip", "onUnknown": "misc.skip" }
+  },
+
+  "rateLimitations": { "sec": 0.1, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Stratejiyi durdurmak yerine hata veren varlığı kısa süre duraklat
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

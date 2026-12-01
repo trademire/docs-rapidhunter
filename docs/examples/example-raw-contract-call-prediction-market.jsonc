@@ -1,0 +1,96 @@
+// *****************************************************************************
+// Beyond Spot — raw contract call: prediction-market bet
+// *****************************************************************************
+// Places a bet on a prediction-market contract via contractCallRaw (raw address
+// + raw signature + positional args). Idempotency comes from a METRIC the state
+// check can read: the outcome-share token balance. We bet only while we hold
+// fewer than 1 YES share; once the bet fills and shares arrive, the check turns
+// false and the event-shaped call stops.
+//
+// A SEPARATE, self-contained example from the governance-vote one.
+// Companion to docs/200-beyond-spot/060-contract-calls.md. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "poly": {
+        "default": true,
+        "include": ["polygon"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capChain": true, "capChainContractCall": true }
+      }
+    }
+  },
+
+  "chainState": {
+    "poly": {
+      "addresses": { "main": { "address": "0xABC0000000000000000000000000000000000001", "isPrimary": true, "label": "Main wallet" } },
+      "trackedTokens": {
+        "usdc":     { "assetId": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", "label": "USDC",      "atAddresses": ["main"] },
+        "yesShare": { "assetId": "0xYES0000000000000000000000000000000000AA", "label": "YES shares", "atAddresses": ["main"] }
+      },
+      // Track the outcome-share balance so the state check can read it.
+      "holdings": {
+        "main": { "yesShare": { "target": { "amountStrategy": "fixedQuantity", "amountValue": 0 }, "tolerance": 0 } }
+      }
+    }
+  },
+
+  "metricsSimple": { "chainHoldings": { "amountHuman": true } },   // scope = holding
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  "actionsChain": {
+    "placeBet": {
+      "verb":            "contractCallRaw",
+      "route":           { "vault": "poly" },
+      "fromAddress":     "main",
+      "contractAddress": "0xPRED0000000000000000000000000000000000AA",
+      "methodSignature": "buy(uint256,uint8,uint256)",   // marketId, outcome, amount
+      "args":            [ 73, 1, 100000000 ],            // market #73, outcome YES, 100 USDC (6 decimals)
+      "msgValue":        0
+    }
+  },
+
+  // Holding scope scans (main, yesShare) and enters at the state named "default"
+  // (no stateBegin block): bet only while we hold < 1 share.
+  "states": {
+    "default": {
+      "check":     "chainHoldings.amountHuman < 1",
+      "onTrue":    "placeBet",
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.02, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "fixed": {
+    "enabled": false,
+    "duplex": false,
+    "assetsSpecific": []
+  },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}

@@ -1,0 +1,102 @@
+// *****************************************************************************
+// Beyond Spot — cross-margin borrow target
+// *****************************************************************************
+// Maintains a borrowed USDT balance at ~20% of cross-margin equity (capped at
+// 50%), borrowing or repaying as needed. The borrow action self-gates on its
+// target, so the state check is just a metric readiness gate; the margin-health
+// floor rides on the ACTION's limits and pauses borrowing when health is thin.
+//
+// Companion to docs/200-beyond-spot/030-margin-trading.md. fakeMode.
+// *****************************************************************************
+{
+  "portfolioAsset": "USDT",
+  "useBuySide": false,          // nothing is traded on the asset scope here; the borrow is its own scope
+  "useSellSide": false,
+  "fakeMode": true,
+
+  "vaults": {
+    "aliases": {
+      "primary": {
+        "default": true,
+        "include": ["binance"],
+        "exclude": [],
+        "matchAuto": true,
+        "matchManual": false,
+        "tolerancePercentage": 1.0,
+        "requires": { "capSpot": true, "capMarginCross": true }
+      }
+    }
+  },
+
+  "accountTypes": {
+    "primary": {
+      "spot":         { "utilisation": "100%" },
+      "margin-cross": { "utilisation": "100%" }
+    }
+  },
+
+  "fixed":   {
+    "enabled": true, "duplex": false, "assetsSpecific": ["BTC"] },
+  "budget":  { "portfolio": "50%", "dust": 1, "default": { "compete": 10, "max": 10, "tolerance": 0, "keep": 0 } },
+
+  // Borrowed-amount target (the resource we converge).
+  "borrowed": {
+    "usdtCrossBorrow": {
+      "route":             { "vault": "primary", "accType": "margin-cross" },
+      "asset":             "USDT",
+      "isolatedTradePair": null,
+      "target":            { "amountStrategy": "fixedNotional", "amountValue": "20%", "maxAmount": "50%" },
+      "tolerance":         "2%"
+    }
+  },
+
+  "metricsSimple": {
+    "marketSummary": { "bestBid": true },
+    // Margin health is read per currency, so the reading names the one it is about.
+    // Left unnamed it would answer for whichever asset came first, not this one.
+    "marginHealth":  { "marginLevel": { "targetAsset": "USDT" }, "freeMargin": { "targetAsset": "USDT" } },
+    "borrowed":      { "amount": true, "currentRate": true }
+  },
+
+  // The margin-health guard is a METRIC condition in the state check below. The
+  // marginHealthFloor limit helper is not worked out yet and would never fire.
+
+  "actionsBorrow": {
+    "reconcileUsdtBorrow": {
+      "borrowed":   ["usdtCrossBorrow"],
+      "rateFactor": 1.0
+    }
+  },
+
+  "actionsSimple": {          // Simple actions must be declared before a state can route to them
+    "misc": {
+      "skip": true            // Leave the asset untouched this round
+    }
+  },
+
+  // Borrowing is walked by the trade-pair scope, which enters at a state named
+  // "default" - not from stateBegin, which configures only the asset scope.
+  "states": {
+    "default": {
+      "check":     "marginHealth.marginLevel > 1.5",  // stand down when the margin level thins past 1.5
+      "onTrue":    "reconcileUsdtBorrow",           // actionsBorrow entry, by name
+      "onFalse":   "misc.skip",
+      "onUnknown": "misc.skip"
+    }
+  },
+
+  "rateLimitations": { "sec": 0.05, "min": "+", "hour": "+", "day": "+" },
+  "console": {
+    "level": "detailed" },
+
+  "errorHandling": {                // Pause a failing asset briefly rather than stopping the strategy
+    "enabled": true,
+    "roundPauseThreshold": "25%",
+    "always": {
+      "enabled": true,
+      "assets": "all",
+      "endpointOnly": false,
+      "skipAndScheduleSecs": 60
+    }
+  }
+}
